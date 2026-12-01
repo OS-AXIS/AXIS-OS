@@ -10,6 +10,18 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### Port : la marge de frottement jugée base arrêtée, avant le premier pas
+
+Décision sur la PR #45 ; détail dans docs/validation_port_carton.md, §18.4.
+- `ManipulationService.attente_marge` (lecture seule) : vrai de la fin du
+  retour au premier jugement de la marge de frottement (filtre_force × 3
+  lectures du serrage, ~0,3 s), bras et base immobiles ; la façade de l'app
+  de tri arrête la base tant qu'il l'est. Marge sous 2 : resserrage d'abord,
+  base arrêtée. Aucune lecture du serrage en `duree_resserrage_s` : port
+  interrompu, avec la raison. Avant : la base marchait ~0,3 s avant ce
+  premier jugement (essai GPU du 26 novembre 2026, carton roulé de 8° à
+  l'arrêt qui a suivi).
+
 ### Essai GPU du 26 novembre 2026, 15 h 28 : masse de référence écartée de loin, poids lu
 
 Détail dans docs/validation_port_carton.md, §18.
