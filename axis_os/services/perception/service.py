@@ -217,6 +217,9 @@ class PerceptionService(IService):
         # pour qui ajuste une boîte (perception/boite.py) et pour les vues.
         self.derniers_points: dict = {}
         self.derniers_masques: dict = {}
+        # Position de la caméra (repère de sortie) pour ces points : leur
+        # distance à elle (PerceptionCouleur, taille métrique).
+        self.derniere_camera = None
         self._segmenteur = segmenteur
         self._faces_ns: Optional[int] = None
 
@@ -440,6 +443,7 @@ class PerceptionService(IService):
                 points[tuple(d.bbox)] = points_du_masque(depth, intrinsics, rot, t,
                                                          masque=masque, bbox=d.bbox)
                 masques[tuple(d.bbox)] = masque
+                self.derniere_camera = t
             if position is None and depth is not None:
                 retenus: list = []
                 position = self._point_de_face(depth, d.bbox, intrinsics, tf,

@@ -833,11 +833,18 @@ def main():
         if etat_charge["accoste"] is None:
             if sim_t[0] - etat_charge["pose"] < 0.5:    # la masse se pose sur la table
                 return False
-            vus_ = [c_ for c_ in facade.chercher("vert")
-                    if abs(c_.position[0] - X_REFERENCE) < 0.15]
+            verts_ = facade.chercher("vert")
+            vus_ = [c_ for c_ in verts_ if abs(c_.position[0] - X_REFERENCE) < 0.15]
             if not vus_:
                 if sim_t[0] - etat_charge["pose"] > 20.0:
-                    charge_non_faite("masse de référence pas vue sur la table de prise")
+                    # Jamais un échec muet (essai GPU du 26 novembre 2026) : ce
+                    # qu'a vu la dernière image, et pourquoi rien n'a été retenu.
+                    ailleurs_ = "".join(
+                        f"vert vu en ({c_.position[0]:.2f}, {c_.position[1]:.2f}), pas à "
+                        f"x = {X_REFERENCE:.2f} à 15 cm près ; " for c_ in verts_)
+                    charge_non_faite(f"masse de référence pas vue sur la table de prise en 20 s ; "
+                                     f"dernière image : {ailleurs_}"
+                                     f"{facade.detections_vues('vert')}")
                     etat_charge["accoste"] = etat_charge["lance"] = sim_t[0]
                 return False
             etat_charge["colis"] = vus_[0]

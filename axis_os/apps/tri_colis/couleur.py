@@ -165,14 +165,33 @@ def bords_touches(bbox: Sequence[float], largeur: int, hauteur: int, tol: float 
                                     ("bas", y + h >= hauteur - tol)) if touche]
 
 
-def taille_metrique(points) -> Optional[Tuple[float, float]]:
+def taille_metrique(points, camera=None,
+                    profondeur_max_m: Optional[float] = None) -> Optional[Tuple[float, float]]:
     """Étendue (m) d'un nuage N × 3 (z vertical) : à l'horizontale, le long
     de ses axes principaux (la plus grande), et à la verticale, entre ses 5e
     et 95e centiles (quelques pixels du bord du masque tombés sur le fond ne
-    la font pas exploser). None sous 30 points."""
+    la font pas exploser). None sous 30 points.
+
+    Avec `camera` (sa position, dans le repère des points) et
+    `profondeur_max_m` : d'abord, les points dont la distance à la caméra
+    s'écarte de la médiane du masque de plus de `profondeur_max_m` sont
+    écartés. Ce sont les pixels du bord du masque tombés sur le fond, à des
+    mètres derrière l'objet : de loin, ils font plus de 5 % du masque, et
+    les centiles n'y suffisent plus (essai GPU du 26 novembre 2026 : cube de
+    24 × 20 × 20 cm à 1,4 m, la table C à 5,8 m et le sol à 6,4 m juste
+    derrière ses bords ; 3 pixels de débord, 5 % du masque au fond, mesuré
+    4,6 m de long au lieu de 0,22). Le seuil : deux points d'un même objet
+    sont à moins de son diamètre l'un de l'autre, et la médiane du masque
+    tombe sur l'objet, qui en fait la majorité ; un point plus loin d'elle
+    que le diamètre du plus grand objet admis n'est pas sur l'objet."""
     if points is None or len(points) < 30:
         return None
     p = np.asarray(points, dtype=float)
+    if camera is not None and profondeur_max_m is not None:
+        r = np.linalg.norm(p - np.asarray(camera, dtype=float), axis=1)
+        garde = np.abs(r - np.median(r)) <= profondeur_max_m
+        if garde.sum() >= 30:              # sinon, comme avant : tout le nuage
+            p = p[garde]
     xy = p[:, :2] - np.median(p[:, :2], axis=0)
     _, _, axes = np.linalg.svd(xy, full_matrices=False)
     lo, hi = np.percentile(xy @ axes.T, [5, 95], axis=0)
@@ -316,11 +335,16 @@ class PerceptionCouleur:
         if self.dims is None or (getattr(self.perception, "derniers_masques", None)
                                  or {}).get(cle) is None:
             return ""
-        t = taille_metrique((getattr(self.perception, "derniers_points", None) or {}).get(cle))
-        if t is None:
-            return ""
         larg, prof, haut = self.dims
         h_max, v_max, mini = 1.5 * math.hypot(larg, prof), 1.5 * haut, min(self.dims) / 2
+        # Les points du fond, loin derrière l'objet le long des rayons, écartés
+        # d'abord : au-delà du diamètre du plus grand objet admis (h_max ×
+        # v_max) de la distance médiane à la caméra (voir taille_metrique).
+        t = taille_metrique((getattr(self.perception, "derniers_points", None) or {}).get(cle),
+                            getattr(self.perception, "derniere_camera", None),
+                            math.hypot(h_max, v_max))
+        if t is None:
+            return ""
         if t[0] > h_max or t[1] > v_max:
             return (f"{t[0]:.2f} × {t[1]:.2f} m (masque et profondeur), trop grand pour un "
                     f"carton (au plus {h_max:.2f} × {v_max:.2f})")

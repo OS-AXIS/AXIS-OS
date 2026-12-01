@@ -1065,15 +1065,38 @@ class FacadeServices:
         if not dets:
             raisons = dg.get("raisons") or []
             return "aucune détection" + (f" ({'; '.join(raisons)})" if raisons else "")
-        e = self._detection_attendue(dets, ref.position)
+        return self._decrire_detection(self._detection_attendue(dets, ref.position), couleur)
+
+    def _decrire_detection(self, e: dict, couleur: str) -> str:
+        """Une détection de PerceptionCouleur.diagnostic, et pourquoi elle ne
+        donne pas un colis `couleur` (ou « gardée »)."""
         pourquoi = (f"écartée : {e['rejet']}" if e.get("rejet") else
                     self.filtrees.get(tuple(e["bbox"])) or
                     (f"couleur lue : {e.get('couleur') or 'pas franche'} ({e.get('mesure', '')})"
-                     if e.get("couleur") != couleur else "non retenue"))
+                     if e.get("couleur") != couleur else
+                     f"gardée, {couleur}, " + (f"vue en {e['position']}" if e.get("position")
+                                               else "sans position 3D")))
         cadre = f"{100 * e.get('part_image', 0.0):.0f} % de l'image"
         if 0 < len(e.get("bords") or ()) < 4:
             cadre += f", coupée par le bord {', '.join(e['bords'])}"
         return f"détection {e['confiance']:.2f} ({cadre}) {pourquoi}"
+
+    def detections_vues(self, couleur: str) -> str:
+        """Ce qu'a vu la dernière recherche (chercher) : chaque détection de
+        l'image, avec la raison pour laquelle elle ne donne pas de colis
+        `couleur` ; ou pourquoi il n'y en a aucune. Pour dire au journal
+        pourquoi un objet attendu n'est « pas vu », jamais un échec muet."""
+        dg = getattr(self.percep, "diagnostic", None)
+        if not isinstance(dg, dict):
+            return "aucun diagnostic de la perception"
+        if not dg.get("image", True):
+            return "aucune image de la caméra"
+        dets = dg.get("detections") or []
+        if not dets:
+            raisons = dg.get("raisons") or []
+            return "aucune détection" + (f" ({'; '.join(raisons)})" if raisons else "")
+        return f"{len(dets)} détection(s) : " + " ; ".join(
+            self._decrire_detection(e, couleur) for e in dets)
 
     @staticmethod
     def _regrouper(rejets: List[Tuple[int, str]]) -> str:
