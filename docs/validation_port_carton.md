@@ -2188,12 +2188,50 @@ base arrêtée, tous inchangés.
   écartées de 4 mm, serrage réel tombé à 9,0–9,3 N par main) : port
   interrompu. Avec la calibration, la marge des cartons de 0,5 kg passe et
   cet arrêt n'a pas lieu ; sans elle, il aurait lieu de la même façon.
-  Correction possible, non faite (« rien à changer » sur ce point) : juger
-  la marge base arrêtée, à la fin du retour, sur le serrage et le poids
-  déjà lus, et resserrer avant le premier pas ; la base ne partirait jamais
-  sur une marge non jugée.
+  Non corrigé dans la PR #45 (« rien à changer » sur ce point) ; corrigé
+  ensuite, sur décision : la marge jugée base arrêtée, avant le premier pas
+  (§18.4).
 - Le reste du chemin port → dépôt (poids qui chute, rotation vue par la
   caméra, écartements des mains, franchissement du plateau, dépose et
   ouverture vérifiées) n'a pas de seuil qui dépende de la masse en dessous de
   1 kg, hors `poids_min_n` (1 N) : la campagne de cartons variés dépose
   un carton de 0,22 kg (n° 105, §15.11).
+
+### 18.4 La marge jugée base arrêtée, avant le premier pas (décision sur la PR #45)
+
+Décision : « Oui pour la vérification de la marge base arrêtée, avant le
+premier pas du port. »
+
+- `ManipulationService.attente_marge` : vrai de la fin du retour au premier
+  jugement de la marge de frottement, sur `filtre_force` × 3 lectures du
+  serrage (15, ~0,3 s à 50 Hz), bras et base immobiles. La façade de l'app de
+  tri arrête la base tant qu'il l'est, comme pour `penche`.
+- Au premier jugement, la marge au moins `securite_serrage` (2) : la base
+  part. En dessous : on resserre d'abord, base arrêtée, par le resserrage du
+  port, inchangé (reprise au-dessus de 2,2, ou port interrompu). Le journal
+  le dit : « port : marge de frottement X jugée base arrêtée, avant le
+  premier pas (au moins 2 ; sur … N …) ».
+- Aucune lecture du serrage pendant `duree_resserrage_s` (1 s) au départ du
+  port : port interrompu, à reposer, « marge de frottement pas jugée au
+  départ du port » ; ni attente muette, ni départ à l'aveugle (avant : la
+  base partait, « serrage figé »).
+- Couples non fiables (`couples_fiables` faux, serrage jugé en géométrie) :
+  pas de marge à juger, pas d'attente, comme avant.
+- Coût : ~0,3 s d'attente au départ de chaque port.
+
+Rien d'affaibli : facteur 2, μ 0,8, hystérésis 2,0 / 2,2, seuil
+d'écartement des mains, poids de la marge, lecture base arrêtée, inchangés ;
+aucun test existant modifié.
+
+`test_marge_avant_port` : carton T1 (jugée à 320 ms, marge 2,83, la base
+part au même pas) ; le cas de l'essai (poids lu à la fin du retour au-dessus
+de la pesée, marge du départ 1,67 : resserrage, base arrêtée, la base n'a
+jamais eu le droit de partir) ; couples illisibles au départ (port
+interrompu au bout de 1 s, la base jamais partie) ; la façade (aucune
+consigne à la base tant que la marge est attendue, puis le recul de sortie).
+Sur le code d'avant, 6 des 8 vérifications échouent : la base était libre
+20 ms après la fin du retour, et la façade la faisait reculer à 0,12 m/s.
+
+Hors de cette PR, signalé : les apps du SDK (`go_to`) ne lisent ni `penche`
+ni `attente_marge` ; la marge du port n'y arrête pas la base, avant comme
+après.

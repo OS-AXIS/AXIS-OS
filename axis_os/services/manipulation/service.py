@@ -651,6 +651,9 @@ class ManipulationService(IService):
         # du retour (fin_retour_s), puis leur médiane, figée au port.
         self._poids_retour: deque = deque()
         self._poids_statique: Optional[float] = None
+        # Au départ du port, la marge de frottement pas encore jugée : depuis
+        # quand la base l'attend (attente_marge) ; None une fois jugée.
+        self._t_attente_marge: Optional[float] = None
         self._bruit_pesee: Optional[float] = None    # écart-type d'une lecture à la pesée (N)
         self._t_sans_poids: Optional[float] = None
         self._raison_repose = ""
@@ -3162,6 +3165,8 @@ class ManipulationService(IService):
                             f"{self._poids_statique:.1f} N (médiane de {len(lus)} lectures en "
                             f"{self.r.fin_retour_s:g} s)"
                             + (f", pesé {self.poids_carton:.1f}" if self.poids_carton else ""))
+            # Le port commence : la base attend que sa marge soit jugée (_garder_serrage).
+            self._t_attente_marge = self._horloge() if self.couples_fiables is not False else None
             self.etat = Etat.TENU
 
     def _appui_torse(self) -> str:
@@ -3212,6 +3217,15 @@ class ManipulationService(IService):
         frottement de 0,9 : le carton a glissé."""
         r = self.r
         if self.etat is not Etat.TENU or self._port_interrompu or self.couples_fiables is False:
+            return
+        if self._t_attente_marge is not None and self._horloge() - max(
+                [self._t_attente_marge] + list(self._t_normales)[-1:]) > r.duree_resserrage_s:
+            # La base attend le premier jugement de la marge (attente_marge) sans
+            # lecture du serrage : jamais une attente muette, ni un départ à l'aveugle.
+            self._t_attente_marge = None
+            self._interrompre_port(f"marge de frottement pas jugée au départ du port : aucune "
+                                   f"lecture du serrage en {r.duree_resserrage_s:g} s, base "
+                                   f"arrêtée (couples ou angles des bras illisibles)")
             return
         angles = self._angles_mesures()
         tau, _ = self._efforts()
@@ -3276,6 +3290,14 @@ class ManipulationService(IService):
         self.marge_courte = (r.frottement_serrage
                              * float(np.mean(list(self._hist_normales)[-n_court:])) / poids
                              if juge else None)
+        if self._t_attente_marge is not None and plein:
+            # Premier jugement, base et bras immobiles : la base part, ou l'on
+            # resserre d'abord, base arrêtée (plus bas, comme au port).
+            self._t_attente_marge = None
+            if juge:
+                self._noter(f"port : marge de frottement {self.marge_frottement:.2f} jugée base "
+                            f"arrêtée, avant le premier pas (au moins {r.securite_serrage:g} ; "
+                            f"{sur_poids})")
         # Hystérésis : la base s'arrête sous securite_serrage ; arrêtée pour la
         # marge, elle ne repart qu'au-dessus de securite_reprise (jamais moins).
         seuil = max(r.securite_reprise, r.securite_serrage) if self._resserrage_marge \
@@ -3685,6 +3707,7 @@ class ManipulationService(IService):
         e = self.etat
         if e is not Etat.TENU:
             self._port_actif = False      # la prochaine entrée en TENU refige la pose
+            self._t_attente_marge = None  # attendue au départ du port seulement
         if e is Etat.PLACEMENT:
             self._pas_placement()
         elif e is Etat.FERMETURE:
@@ -4687,6 +4710,18 @@ class ManipulationService(IService):
     def tangage_en_cours(self) -> bool:
         """Un changement de tangage, objet tenu, n'est pas fini."""
         return self._tangage_vise is not None
+
+    @property
+    def attente_marge(self) -> bool:
+        """Au départ du port (fin du retour), la marge de frottement n'est pas
+        encore jugée : la base ne bouge pas (la façade l'arrête) jusqu'à ce
+        qu'elle le soit, sur filtre_force × 3 lectures du serrage, bras et base
+        immobiles. Puis la base part, ou l'on resserre d'abord, base arrêtée
+        (_garder_serrage). Essai GPU du 26 novembre 2026, 15 h 29 : la base
+        marchait 0,3 s avant ce premier jugement (1,72, sous 2) ; son arrêt
+        a fait rouler le carton de 8° entre les mains, port interrompu."""
+        return (self.etat is Etat.TENU and self._t_attente_marge is not None
+                and not self._port_interrompu and self.couples_fiables is not False)
 
     def _pas_tangage(self) -> None:
         """TENU, tangage en cours : les bras suivent la taille mesurée, l'objet

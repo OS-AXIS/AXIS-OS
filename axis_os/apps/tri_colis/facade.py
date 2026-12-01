@@ -762,9 +762,11 @@ class FacadeServices:
             self._t_posture += dt
             if self._obs is not None:
                 self._obs["debut"] += dt
-        if self.manip.etat is Etat.RAMENER or getattr(self.manip, "penche", False):
-            # Carton en train de revenir contre le buste, ou penché : la
-            # base ne bouge pas (le temps ne compte pas dans les délais).
+        if self.manip.etat is Etat.RAMENER or getattr(self.manip, "penche", False) \
+                or getattr(self.manip, "attente_marge", False):
+            # Carton en train de revenir contre le buste, ou penché, ou sa marge
+            # de frottement pas encore jugée au départ du port : la base ne
+            # bouge pas (le temps ne compte pas dans les délais).
             self.loco.halt()
             self._t_accostage += dt
             self._t_stab0 += dt
