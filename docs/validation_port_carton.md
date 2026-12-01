@@ -1929,3 +1929,271 @@ base arrêtée ; pesée plus lourde → sur elle ; calibration valide → la pes
 seule ; le poids lu au port qui monte (comme en marchant) → la marge ne le
 suit plus (avant : elle le suivait) ; le journal dit sur quel poids ; sans
 retour, la foulée, comme avant.
+
+## 17. Repose sûre (décision sur la PR #35)
+
+Décision : « Repose sûre : même chemin rigide vérifié que la dépose,
+serrage gardé jusqu'au contact avec la table, ouverture vérifiée ; un carton
+qui tombe en repose devient un cas interdit de la campagne. »
+
+### 17.1 Ce qui faisait tomber le carton
+
+- `poser()` sans plateau, en prise mesurée (la repose à sa place, après une
+  dépose refusée ou impossible), interpolait les angles des bras jusqu'à
+  ceux du serrage (état POSE) : les mains ne restaient pas un corps rigide
+  avec le carton. Rejoué sur main : le n° 1004 du balayage (30 cm de large),
+  l'essai de dépose du planificateur fidèle (mains au contact, et non
+  serrées au plus) : pris, porté, dépose à sa place impossible en bas
+  (« les mains ne s'y ouvriraient pas sur place (vu en bas) »), puis reposé
+  par POSE : « mains qui ne serrent plus », tombé. (Le n° 1005 de #35 est
+  aujourd'hui refusé plus tôt, couple du poignet.)
+- La repose au levage (carton qui tourne, pèse mal, calibration de charge)
+  descendait par la cinématique de la prise, position seule ; là où elle
+  échouait, elle passait à l'interpolation des angles : n° 51 (1,37 kg,
+  pesée impossible), les mains 2,8 cm plus bas d'un pas. Et elle desserrait
+  vers l'ouverture du placement : la fermeture en pendule descend en
+  fermant, donc à l'envers les mains remontent, ~2 cm encore au contact
+  (n° 1004 : 2,2 cm).
+- Le robot simulé ne portait pas le carton pendant la repose : ni équilibre
+  entre les mains, ni glissement, et une main qui lâchait n'y était pas une
+  chute. Le n° 1004 finissait au sol sans chute comptée ; le n° 51 retombait
+  « à sa place » sans rien dire.
+
+### 17.2 La repose, désormais
+
+`ManipulationService._redescendre`, pour toutes les reposes :
+1. le chemin de la dépose, en corps rigide : devant, à la hauteur où il est,
+   puis vers le bas, jusqu'à sa place (le milieu des mains au serrage) ; tout
+   le chemin vérifié avant de bouger (`_chemin_rigide`, pas de 2 mm), comme
+   `_depose_possible` ; au levage aussi, le corps rigide partant d'ici
+   (`_figer_rigide`, commun avec le retour) ;
+2. serrage gardé jusqu'à sa place sur la table, au plus à 5 cm/s ; arrêtée en
+   chemin (une pose qui ne se tient plus), la repose n'ouvre pas : l'objet
+   reste tenu, à reposer (« repose interrompue avant sa place sur la
+   table ») ;
+3. l'ouverture de la dépose, sur place : serrage relâché, mains écartées de
+   `jeu_ouverture_m` de plus que le contact, sans remonter (à 5 mm près, comme
+   la dépose), vérifiée avant de bouger ; plus l'ouverture du placement ;
+4. rien de vérifié : rien ne bouge, l'objet reste tenu, avec la raison
+   (« repose impossible : … »). Jamais d'interpolation des angles avec
+   l'objet tenu.
+
+`poser()` sans plateau (`_reposer_a_sa_place`) : ce geste, jusqu'à la
+hauteur de la prise. Le robot encore là où il a pris l'objet, à l'erreur
+d'approche près (2 cm, 3° : la position de l'objet perçue à la prise, revue
+d'ici), il le repose à sa place, sur sa table, le décalage et la hauteur du
+bassin rattrapés. Plus loin, aucune table n'est connue sous les mains : posé
+devant lui à la hauteur de sa prise, comme avant, et le journal le dit
+(« le robot n'est plus là où il l'a pris … aucune table connue sous les
+mains »). Bras sans corps rigide (moins de six articulations commandées) :
+comme avant.
+
+Ce que ça change ailleurs :
+- app de tri (postes sans plateau : colis ramené au poste de prise, ou posé
+  sur place quand le retour échoue), collecte et évaluation VLA (la repose
+  juste après la prise) : les mêmes gestes qu'avant, sans l'interpolation
+  des angles ; refusés, l'objet tenu, si le chemin ou l'ouverture ne passent
+  pas (l'app de tri réessaie, puis s'arrête proprement, colis en main) ;
+- SDK : `ctx.place(None)` par ce geste ; refusé avec `OUT_OF_REACH`
+  (« repose impossible »), l'objet tenu, si le chemin ou l'ouverture ne
+  passent pas (API 1.4.1, correction sans changement d'interface). L'exemple
+  `fetch` et `test_sdk_services_haut_niveau` lâchent ainsi la boîte au point
+  de dépose, sans table : faut-il refuser `place(None)` loin de la prise ?
+  À décider.
+
+### 17.3 Robot simulé et campagne
+
+- La descente de la repose est un geste du port pour le robot simulé
+  (`SimulatedRobot._porte`) : le carton s'y met entre les mains, y glisse, et
+  une main qui lâche est une chute ; pour la campagne aussi (perdu sans que
+  l'OS le voie).
+- Posé sur une table, un carton ne la traverse plus quand les mains
+  descendent plus bas que leur prise (n° 51, glissé de 3,8 cm entre elles :
+  elles glissent le long de ses faces).
+- `essayer_carton(reposer=True)` : le carton porté est reposé à sa place au
+  lieu d'être déposé. `test_campagne_cartons` §4 bis : chaque carton du
+  balayage tenu, reposé ; un carton tombé en repose y est un cas interdit,
+  comme au port.
+
+### 17.4 Mesuré (graine 20261118, 120 cartons et le balayage)
+
+- Réglages actuels : mêmes issues qu'avant, carton par carton (4 déposés, 6
+  reposés, 110 refusés ; balayage 16 / 6 / 13), aucun cas interdit, n° 51
+  compris (que le robot simulé corrigé aurait compté tombé avec l'ancienne
+  repose).
+- Balayage, chaque carton tenu reposé au lieu d'être déposé : sur main
+  (POSE), 3 des 22 tombent pendant la repose, « mains qui ne serrent plus »
+  (n° 1021 et 1022, frottement 0,6 et 0,7 ; n° 1030, retrait de 10 cm) ; avec
+  la repose sûre, les 22 sont reposés à leur place, aucun cas interdit.
+- L'essai de dépose fidèle du planificateur (mains au contact) ne rend aucun
+  carton déposé : des 7 qu'il écarte aujourd'hui (n° 18, 114, 116, 1004, 1031
+  à 1033), 6 échouent ensuite pour une autre raison (n° 18 : il glisse entre
+  les mains, refusé ; les 5 autres : pesée impossible ou serrage
+  insuffisant, reposés au levage) ; le n° 1004 voit sa dépose impossible en
+  bas et est reposé (avant : tombé). Gardé prudent : il évite des prises qui
+  finiraient refusées ou reposées.
+
+`test_repose_sure` : repose du carton T1 (sur sa table, à sa place, serrage
+gardé pendant la descente, lâché à l'ouverture seulement, sans remonter) ;
+chemin ou ouverture qui ne passent pas : refusé, rien ne bouge
+(`OUT_OF_REACH` pour une app) ; robot à 1 cm : reposé à sa place, le
+décalage rattrapé ; à 5 cm : posé devant lui, à la hauteur de sa prise, et
+dit ; pose perdue en chemin : pas d'ouverture en l'air ; repose pendant le
+retour ; le n° 1004 avec l'essai fidèle, reposé sans chute.
+
+---
+
+## 18. Essai T1 du 26 novembre 2026, 15 h 28 : calibration jamais faite, poids lu incohérent
+
+Essai GPU de main après les PR #43 et #44 (zips `t1_20261126_1528` et
+`t1_20261126_1529`), T1 sans option, cartons de 1 kg. La prise réussit
+(juge : 2 vrais contacts, 0 manqué, 0 faux ; lacet −3,6° tenu de la prise au
+port) ; le transport est interrompu au départ du port. Trois points.
+
+### 18.1 La masse de référence écartée comme « fantôme » : les pixels du fond
+
+Journal : « calibration de charge non faite : masse de référence pas vue
+sur la table de prise », sans dire pourquoi. Le diagnostic de la perception
+disait le cube vert « écarté : 0.85 × 0.30 m (masque et profondeur), trop
+grand pour un carton » (au plus 0,47 × 0,30).
+
+**Cause, mesurée** (`test/test_fantome_de_loin.py`, scène T1 rendue par
+lancer de rayons, caméra de tête, robot à la pose de départ) : à 1,3–1,5 m,
+le cube de 24 × 20 × 20 cm fait ~100 px de large. Juste au-dessus de son
+arête haute, la table C, à 5,8 m ; de part et d'autre, le sol, à 6,4 m. Un
+masque qui déborde de 3 px met 5,4 % de ses points sur ce fond, à plus de
+0,5 m derrière le cube : la taille, prise entre les 5e et 95e centiles, ne
+s'en protège plus (5 %), et le cube mesure 4,60 × 0,41 m. À 1 px, 1,9 % ;
+à 2 px, 3,7 % : 0,22–0,23 m, gardé. L'hypothèse est confirmée.
+
+**Pourquoi le bleu, lui, a été repéré** (confiance 0,20) : même mécanisme,
+même débord. Mais le cube vert est au milieu de la table (x = 4,0), droit
+devant la table C : dans l'image, celle-ci est collée à son arête haute
+(lignes 124–150 contre 149–239), alignée et presque aussi large (95 px contre
+101). Le cadre du détecteur l'englobe avec lui (vu sur la vidéo), et son
+masque avec : écarté à chaque image. Le bleu (x = 3,6) a l'étagère et le sol
+derrière lui : gardé dès que le débord de l'image reste sous 3 px, écarté
+au-delà (1,86 m à 3 px). Le débord varie d'une image à l'autre.
+
+**Correction, à la racine** (`taille_metrique`) : avant les centiles, les
+points dont la distance à la caméra s'écarte de la médiane du masque de plus
+du diamètre du plus grand objet admis, hypot(0,47, 0,30) = 0,56 m, sont
+écartés. Justification : deux points d'un même objet sont à moins de son
+diamètre l'un de l'autre, et la médiane tombe sur l'objet, qui fait la
+majorité du masque ; un point plus loin d'elle n'est pas sur l'objet. Moins
+de 30 points restants : tout le nuage, comme avant.
+
+Ce que le filtre écarte toujours (`test_fantome_de_loin` §3) : le cadre plein
+image (fantôme du GPU, règle des 4 bords, inchangée) ; le même cadre décollé
+des bords, masque sur le sol (le sol reste large de plusieurs mètres) ; une
+vraie table de 0,85 m, de près comme à 2,1 m (0,76 × 0,24 m) ; le plateau de
+la table de prise, 1,6 × 0,6 m, à 0,6 m comme à 1,3 m (0,92 et 1,43 m
+mesurés) ; un objet de 6 × 4 × 5 cm (« trop petit »). Le cube du 26/11 est gardé à 3, 5 et 8 px de
+débord (5,4 %, 8,4 % et 12,4 % du masque sur le fond), et avec le cadre qui
+englobe la table C. `test_cadrage_attente` et `test_couleur_colis` passent
+sans changer leurs attentes.
+
+**De vrais cartons écartés pendant la marche ?** Oui, avant : le journal de
+l'essai compte 2142 détections écartées pour 1962 inférences. Reproduit
+(§4 du test) : robot de y = 0,5 à 1,0 m (caméra à 0,8–1,3 m des cartons),
+débord de 3 px, 6 des 18 détections de vrais cartons écartées sans le
+filtre de distance, toutes à 1,2–1,3 m (cartons des côtés mesurés 1,77 à
+1,87 m, celui du milieu 4,60 m) ; avec lui, aucune.
+
+**Plus jamais un échec muet** : quand la calibration échoue « pas vue », le
+journal donne la dernière image, chaque détection et la raison de son rejet
+(`FacadeServices.detections_vues`), par exemple « 2 détection(s) : détection
+0.40 (1 % de l'image) écartée : 0.05 × 0.05 m (masque et profondeur), trop
+petit pour un carton (au moins 0.10) ; … » ; un vert vu ailleurs que sur la
+table de prise est dit aussi.
+
+### 18.2 Poids lu 8,6 N puis 10,6 N pour 9,81 : un biais de posture, pas un défaut de mesure
+
+Relevé `t1_prise_20261126_1529.csv` (couples et angles bruts, 50 Hz) :
+
+| | pesée (57–59 s) | fin du retour (61,6–62,1 s) | TENU, bras immobiles (62,16–62,40 s) |
+|---|---|---|---|
+| OS (journal, CSV) | 8,56 (−13 %) | 10,6 (+8 %) | 10,8 |
+| rejeu, couples et angles du CSV, bassin droit | 8,69 | 11,69 | 11,32 |
+| rejeu, gain de coude 0,89 | 9,73 | 11,96 | 11,57 |
+
+- **Pas la dynamique.** En TENU, bras immobiles (0,06 rad/s au plus), le
+  poids lu reste entre 10,7 et 11,2 N (62,16–62,36 s, avant le resserrage).
+  Pendant le retour, il passe de 8,3 à 11,0 N
+  entre 60,0 et 60,5 s (coude de +0,11 à −0,13 rad), puis reste entre 10,2
+  et 11,1 N quand les bras vont de 0,3 à 0,7 rad/s, et après leur arrêt : il
+  suit la posture, pas la vitesse. Accélération du carton : 0,14 N au plus.
+- **Les gains des coudes, en partie seulement.** Un gain de 0,89 sur les
+  coudes (ce que la calibration de charge trouverait) rend la pesée juste
+  (9,73 N), pas le retour : bras pliés, le coude ne porte qu'environ 1 N de
+  la charge de chaque main, il faudrait un gain de 5,45 à gauche et 2,92 à
+  droite. Aucun jeu commun aux deux postures (le meilleur, 0,725 et 1,310,
+  rend 9,43 et 11,79 N).
+- **Où naît l'écart** (couple mesuré − biais − pesanteur du modèle − Jᵀ ×
+  charge vraie, par articulation) : à vide, 0,23 N·m au plus (+0,2 N sur le
+  poids). Bras tendus, −1,0 N, venus du roulis et du lacet d'épaule, en
+  miroir (−0,70/+0,54 et −0,72/+0,66 N·m). Bras pliés, +1,2 N, venus du
+  tangage d'épaule (−0,41/−0,25 N·m : +1,5 N à lui seul).
+- **Ni un point de contact faux, ni les moments des paumes.** Point de
+  contact de 0,05 à 0,17 m : le rapport plié/tendu reste de 1,28 à 1,33,
+  aucune valeur ne rend les deux justes. Force et moment de chaque paume (6D,
+  7 articulations) : 8,8 N à la pesée, 16,9 N en TENU, trop bruité.
+- **La chaîne de mesure est juste** : rejouée sur les couples bruts, la
+  pesée de l'OS à 0,15 N près ; au retour, le rejeu est de 0,6 à 1,2 N
+  au-dessus, ce que l'inclinaison du bassin (absente du CSV ; 0,25 à 0,3 N
+  par degré bras pliés) suffit à expliquer.
+
+**Conclusion** : sans calibration de charge, l'estimation du poids a un biais
+statique qui dépend de la posture (modèle URDF des bras contre le bras simulé
+et ses mains caoutchouc) : −13 % bras tendus, +8 % bras pliés. Le même motif
+qu'aux essais du 25/11 (−5 % / +6 %) et du 20/11 (−14 % / +11 %), §16.3. Ce
+n'est pas un défaut de mesure du code : rien n'est corrigé ici.
+
+**Ni une limite physique des mains à 1 kg** : au vrai poids, le serrage
+requis est de 2 × 9,81 / (2 × 0,8) = 12,3 N par main (visé 13,3). Les mains
+ont atteint 12,6 et 11,9 N à cet essai sans aucun plafond au journal, et
+14,6 et 14,4 N le 6 novembre (§7).
+
+**L'arrêt était juste.** Serré pour 8,6 N, le carton était tenu, en TENU, à
+22,7 N au total (juge) : marge réelle 0,8 × 22,7 / 9,81 = 1,85, sous 2. Le
+poids lu bras pliés (+8 %) l'a seulement fait voir plus tôt (1,72). Le serrage
+réel a baissé de 7 % entre la fin du serrage (24,5 N, bras tendus) et le port
+(22,7 N, bras pliés).
+
+**Le remède** est la calibration de charge, que le point 18.1 débloque : gain
+de coude ≈ 0,89, pesée ≈ 9,7 N, serrage requis 12,2 N, visé 13,2 N par main,
+et la marge du port sur la pesée seule (§16.3). Rien n'est affaibli :
+facteur 2, μ 0,8, hystérésis 2,0 / 2,2, seuil d'écartement des mains, lecture
+base arrêtée, tous inchangés.
+
+### 18.3 Cartons de 0,5 kg (`--masse-carton 0.5`) : confirmé, avec une réserve
+
+- **Serrage** : requis 2 × 4,905 / (2 × 0,8) = 6,1 N par main, visé 7,1 N. Le
+  serrage de prise seul est déjà de ~7 N par main (6,99 et 6,73 lus à cet
+  essai, juge de 6,9 à 7,2 N) ; les mains sont montées à 12,6 et 14,6 N à
+  d'autres essais : dans leurs capacités, largement.
+- **Marge au port** : avec la calibration, ~0,8 × 13,3 / 4,9 = 2,2 (serrage
+  visé, moins les 7 % perdus bras pliés comme à cet essai) : la base ne
+  s'arrête pas. Sans elle, avec les biais de cet essai (−13 % / +8 %), le
+  serrage de prise gardé (6,4 N visés, moins que les ~7 N déjà là) :
+  0,8 × 12,8 / 5,3 = 1,93, sous 2.
+- **Réserve, un obstacle dans le code** : au départ du port, la base marche
+  avant le premier jugement de la marge. Celle-ci attend 15 lectures
+  (`filtre_force` × 3, ~0,3 s) après l'entrée en TENU (`_garder_serrage`), et
+  la façade n'arrête la base que sur `manip.penche`. À cet essai : TENU à
+  62,16 s, la marge jugée à 62,4 s ; entre-temps le robot avait reculé de
+  2,7 cm (cartons rouges vus depuis le robot), et encore 2,7 cm en
+  s'arrêtant ; entre 62,36 et 62,66 s, le carton a roulé de −2,9° à −10,8°
+  et descendu de 1 cm entre les mains (juge), et le resserrage qui a suivi n'a pas repris le serrage (mains
+  écartées de 4 mm, serrage réel tombé à 9,0–9,3 N par main) : port
+  interrompu. Avec la calibration, la marge des cartons de 0,5 kg passe et
+  cet arrêt n'a pas lieu ; sans elle, il aurait lieu de la même façon.
+  Correction possible, non faite (« rien à changer » sur ce point) : juger
+  la marge base arrêtée, à la fin du retour, sur le serrage et le poids
+  déjà lus, et resserrer avant le premier pas ; la base ne partirait jamais
+  sur une marge non jugée.
+- Le reste du chemin port → dépôt (poids qui chute, rotation vue par la
+  caméra, écartements des mains, franchissement du plateau, dépose et
+  ouverture vérifiées) n'a pas de seuil qui dépende de la masse en dessous de
+  1 kg, hors `poids_min_n` (1 N) : la campagne de cartons variés dépose
+  un carton de 0,22 kg (n° 105, §15.11).

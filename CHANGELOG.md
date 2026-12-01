@@ -10,6 +10,50 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### Essai GPU du 26 novembre 2026, 15 h 28 : masse de référence écartée de loin, poids lu
+
+Détail dans docs/validation_port_carton.md, §18.
+- Perception des couleurs (anti-fantôme) : la taille d'un objet ne se
+  mesure plus avec les pixels du bord de son masque tombés sur le fond. Avant
+  les centiles, les points dont la distance à la caméra s'écarte de la
+  médiane du masque de plus du diamètre du plus grand objet admis (0,56 m
+  pour le carton T1) sont écartés. De loin (1,3 m), 3 px de débord
+  mettaient 5 % du masque sur la table C ou le sol, à 5–6 m, et le cube de
+  référence mesurait 4,6 m : écarté, la calibration de charge jamais faite.
+  Cadre plein image, vraie table et objet trop petit : toujours écartés.
+- `PerceptionService.derniere_camera` : la position de la caméra des
+  derniers points (`derniers_points`).
+- `FacadeServices.detections_vues(couleur)` : chaque détection de la
+  dernière image et la raison de son rejet ; le banc T1 la met au journal
+  quand la masse de référence n'est « pas vue ».
+- Poids lu (8,6 N pesés, 10,6 N bras pliés, pour 9,81) : biais de posture de
+  l'estimation sans calibration de charge, pas un défaut de mesure ; rien de
+  changé, rien d'affaibli.
+
+### Repose sûre (API du SDK 1.4.1)
+
+Décision sur la PR #35 ; détail dans docs/validation_port_carton.md, §17.
+- `ManipulationService.poser()` sans plateau, en prise mesurée : l'objet
+  redescend à la hauteur de sa prise par le chemin de la dépose, en corps
+  rigide (devant, puis vers le bas), serrage gardé jusqu'en bas, puis
+  l'ouverture de la dépose, sur place ; chemin et ouverture vérifiés avant
+  de bouger, sinon refusé, l'objet tenu. À sa place sur sa table si le robot
+  y est encore (2 cm et 3°, le décalage rattrapé) ; plus loin, comme avant,
+  aucune table connue sous les mains, et le journal le dit. Avant : les
+  angles des bras interpolés jusqu'à ceux du serrage (état POSE), qui
+  relâchaient le serrage en chemin.
+- La repose au levage ou au retour (carton qui tourne, pèse mal, calibration
+  de charge) : même chemin vérifié, même ouverture ; arrêtée en chemin, elle
+  n'ouvre pas, l'objet reste tenu, à reposer.
+- SDK : `ctx.place(None)` par ce geste ; refusé avec `OUT_OF_REACH`
+  (« repose impossible »), l'objet tenu, si le chemin ou l'ouverture ne
+  passent pas. `API_VERSION` 1.4.1 (correction, sans changement
+  d'interface), paquet `axis-os-sdk` 1.4.1.
+- Robot simulé : la descente de la repose est un geste du port (un carton
+  perdu y est une chute) ; un carton posé sur une table ne la traverse plus.
+  Campagne : `essayer_carton(reposer=True)`, et chaque carton du balayage
+  tenu reposé (cas interdits comme au port).
+
 ### Essai GPU du 25 novembre 2026, 16 h 43 : masse de référence au sol, marge au port
 
 Détail dans docs/validation_port_carton.md, §16.
