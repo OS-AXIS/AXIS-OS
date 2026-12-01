@@ -10,6 +10,26 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### Essai GPU du 26 novembre 2026, 15 h 28 : masse de référence écartée de loin, poids lu
+
+Détail dans docs/validation_port_carton.md, §18.
+- Perception des couleurs (anti-fantôme) : la taille d'un objet ne se
+  mesure plus avec les pixels du bord de son masque tombés sur le fond. Avant
+  les centiles, les points dont la distance à la caméra s'écarte de la
+  médiane du masque de plus du diamètre du plus grand objet admis (0,56 m
+  pour le carton T1) sont écartés. De loin (1,3 m), 3 px de débord
+  mettaient 5 % du masque sur la table C ou le sol, à 5–6 m, et le cube de
+  référence mesurait 4,6 m : écarté, la calibration de charge jamais faite.
+  Cadre plein image, vraie table et objet trop petit : toujours écartés.
+- `PerceptionService.derniere_camera` : la position de la caméra des
+  derniers points (`derniers_points`).
+- `FacadeServices.detections_vues(couleur)` : chaque détection de la
+  dernière image et la raison de son rejet ; le banc T1 la met au journal
+  quand la masse de référence n'est « pas vue ».
+- Poids lu (8,6 N pesés, 10,6 N bras pliés, pour 9,81) : biais de posture de
+  l'estimation sans calibration de charge, pas un défaut de mesure ; rien de
+  changé, rien d'affaibli.
+
 ### Repose sûre (API du SDK 1.4.1)
 
 Décision sur la PR #35 ; détail dans docs/validation_port_carton.md, §17.
