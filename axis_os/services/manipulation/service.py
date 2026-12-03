@@ -649,6 +649,12 @@ class ManipulationService(IService):
         self._ecartements: deque = deque()
         self._ecart_debut: Optional[float] = None
         self.rotation_vue: Optional[float] = None
+        # Rotation vue jugée DEPUIS LA PRISE (MesuresBras.rotation) : l'angle lu
+        # au levage, l'objet encore posé, retiré de chaque lecture.
+        self.rotation_vue_brute: Optional[float] = None
+        self.rotation_vue_ref: Optional[float] = None
+        self._lectures_ref_vue: list = []
+        self._ref_vue_figee = False
         self.appui_torse: Optional[float] = None
         self._poids_ref: Optional[float] = None
         # Le niveau du poids lu au début du port, dans sa posture : les
@@ -1015,6 +1021,7 @@ class ManipulationService(IService):
         sortie = {"phase": self.etat.name, "sous_phase": self._sous,
                   "ligne_cg": self.ligne_cg, "charge": self.charge,
                   "rotation_vue": self.rotation_vue,
+                  "rotation_vue_ref": self.rotation_vue_ref,
                   # Port : rotation du carton et dérive des mains (mains
                   # mesurées, repère du torse), marge de frottement, resserrages
                   # de ce port ; angles mesurés de la taille (la marche la fait
@@ -2504,15 +2511,9 @@ class ManipulationService(IService):
         illisibles, comme avant) ; une raison (str) : il ne décolle pas, à
         reposer."""
         r = self.r
-        if self._c_serre is None:
-            return False
-        try:
-            mg, md = self._contacts_bassin()
-        except Exception:                 # noqa: BLE001 — angles illisibles : comme avant
-            return False
-        montee = float((mg[2] + md[2]) / 2.0 - self._c_serre[2])
-        if not math.isfinite(montee) or montee >= r.decollement_min_m:
-            return False
+        montee = self._montee_mesuree()
+        if montee is None or montee >= r.decollement_min_m:
+            return False                  # décollé (ou mains illisibles : comme avant)
         commande = float(self._c_vers[2] - self._c_serre[2])
         manque = r.decollement_min_m - montee
         plus_haut = r.hauteur_test_m + r.levage_supplementaire_max_m
@@ -2540,6 +2541,18 @@ class ManipulationService(IService):
         self._duree_levage = max(0.2, r.duree_levage_test_s * manque / r.hauteur_test_m)
         self._t0 = self._horloge()
         return True
+
+    def _montee_mesuree(self) -> Optional[float]:
+        """De combien (m) le milieu des mains MESURÉES est monté depuis le
+        serrage ; None sans serrage, ou les angles illisibles."""
+        if self._c_serre is None:
+            return None
+        try:
+            mg, md = self._contacts_bassin()
+        except Exception:                 # noqa: BLE001 — angles illisibles
+            return None
+        montee = float((mg[2] + md[2]) / 2.0 - self._c_serre[2])
+        return montee if math.isfinite(montee) else None
 
     def _peser(self, tau: Dict[str, float]) -> Union[bool, str]:
         """Une lecture de la pesée (ReglagesPrise.lectures_pesee) : la
@@ -3664,11 +3677,33 @@ class ManipulationService(IService):
                 v = lire()
             except Exception:             # noqa: BLE001 — caméra en panne : sans elle
                 v = None
-        self.rotation_vue = None if v is None or not math.isfinite(float(v)) else float(v)
+        brute = None if v is None or not math.isfinite(float(v)) else float(v)
+        self.rotation_vue_brute = brute
+        # Depuis la prise (essai GPU du 3 décembre 2026, 14 h 08 : carton posé, la
+        # vue lisait déjà +2,5°, le bassin du G1 penché d'autant ; la repose à
+        # « +6° » pour 3,5° de rotation depuis la prise) : l'angle lu au levage,
+        # tant que les mains mesurées ne sont pas montées de
+        # montee_reference_vue_m (l'objet encore posé, il ne peut pas tourner),
+        # est la référence, retirée de chaque lecture ; lu plus tard, jamais
+        # (une rotation déjà commencée y serait effacée). Sans lecture alors :
+        # 0, l'objet supposé posé à plat. Un service construit sans __init__
+        # (rejeux de relevés) n'a pas d'état : il n'est pas au levage.
+        levage = getattr(self, "etat", None) is Etat.LEVAGE
+        if levage and not self._ref_vue_figee:
+            montee = self._montee_mesuree()
+            if montee is None or montee >= r.montee_reference_vue_m:
+                self._ref_vue_figee = True
+            elif brute is not None:
+                self._lectures_ref_vue.append(brute)
+                self.rotation_vue_ref = float(np.median(self._lectures_ref_vue))
+        elif not levage:
+            self._ref_vue_figee = True
+        self.rotation_vue = None if brute is None else brute - (self.rotation_vue_ref or 0.0)
         seuil_vue = min(r.rotation_max_deg, r.rotation_vue_max_deg)
-        if self.rotation_vue is not None and abs(self.rotation_vue) > seuil_vue:
-            return (f"carton tourné de {self.rotation_vue:+.0f}° autour de la ligne des mains, "
-                    f"il tourne entre les paumes (caméra de tête ; au plus {seuil_vue:g}°)")
+        if self.rotation_vue is not None and abs(self.rotation_vue) >= seuil_vue:
+            return (f"carton tourné de {self.rotation_vue:+.0f}° autour de la ligne des mains "
+                    f"depuis la prise, il tourne entre les paumes (caméra de tête ; au plus "
+                    f"{seuil_vue:g}°)")
         if self._charge(tau) is not None:
             # Poids de référence du port : le plus grand porté depuis le levage.
             self._poids_ref = max(self._poids_ref or 0.0, self.charge[0])
@@ -4906,23 +4941,26 @@ class ManipulationService(IService):
 
     # ---- API offerte aux apps --------------------------------------------
 
-    def ouverture_presaisie(self, objet: Objet, de_face: bool = False
+    def ouverture_presaisie(self, objet: Objet, de_face: bool = False,
+                            jeu: Optional[float] = None
                             ) -> Tuple[Optional[Tuple[float, float]], str]:
         """Roulis et tangage d'épaule de la pré-saisie pour cet objet (voir
         Postures, roulis_presaisie_max) : ses mains ouvertes laissent entre les
-        paumes sa largeur vue de face plus jeu_ouverture_m de chaque côté, à
-        la hauteur de la pré-saisie fixe. (None, raison) s'il est trop large
-        pour les mains ouvertes en grand. Son lacet, vu du robot tel qu'il est
-        tourné ; `de_face` : sans lacet (approche pas encore faite)."""
+        paumes sa largeur vue de face plus `jeu` (jeu_ouverture_m par défaut)
+        de chaque côté, à la hauteur de la pré-saisie fixe. (None, raison)
+        s'il est trop large pour les mains ouvertes en grand. Son lacet, vu du
+        robot tel qu'il est tourné ; `de_face` : sans lacet (approche pas
+        encore faite)."""
         r = self.r
+        jeu = r.jeu_ouverture_m if jeu is None else float(jeu)
         a = 0.0 if de_face else self._lacet_relatif(objet)
         face = objet.largeur * abs(math.cos(a)) + objet.profondeur * abs(math.sin(a))
-        pose, libre = self._ouverture(face + 2.0 * r.jeu_ouverture_m)
+        pose, libre = self._ouverture(face + 2.0 * jeu)
         if pose is not None:
             return pose, ""
         return None, (f"trop large pour les mains : {face:.2f} m vu de face (lacet "
                       f"{math.degrees(a):+.0f}°) ; ouvertes en grand, elles laissent "
-                      f"{libre:.2f} m entre les paumes, il faut {100 * r.jeu_ouverture_m:.0f} cm "
+                      f"{libre:.2f} m entre les paumes, il faut {100 * jeu:g} cm "
                       f"de jeu de chaque côté pour les glisser autour")
 
     def _ouverture(self, besoin: float) -> Tuple[Optional[Tuple[float, float]], float]:
@@ -4953,11 +4991,13 @@ class ManipulationService(IService):
                 return None, libre
             roulis = min(p.roulis_presaisie_max, roulis + 0.02)
 
-    def presaisir(self, objet: Optional[Objet] = None) -> ServiceResult:
+    def presaisir(self, objet: Optional[Objet] = None,
+                  jeu: Optional[float] = None) -> ServiceResult:
         """Ouvre les bras en grand avant l'approche finale, robot à
         l'arrêt. Non bloquant : suivre l'état jusqu'à PRET. `objet` (prise
-        mesurée) : ouverts juste assez pour lui (ouverture_presaisie),
-        refusé s'il est trop large ; sinon, roulis_presaisie, comme avant."""
+        mesurée) : ouverts juste assez pour lui, `jeu` de chaque côté
+        (ouverture_presaisie), refusé s'il est trop large ; sinon,
+        roulis_presaisie, comme avant."""
         if not self._demarre:
             return ServiceResult(ok=False, reason="service non démarré")
         if self.etat is Etat.PRET:
@@ -4966,7 +5006,7 @@ class ManipulationService(IService):
             return ServiceResult(ok=False, reason=f"occupé : {self.etat.name}")
         pose = (self.p.roulis_presaisie, self.p.tangage_port)
         if objet is not None and self.mesures is not None:
-            pose, raison = self.ouverture_presaisie(objet)
+            pose, raison = self.ouverture_presaisie(objet, jeu=jeu)
             if pose is None:
                 return ServiceResult(ok=False, reason=f"prise refusée — {raison}")
         self._roulis_presaisie, self._tangage_presaisie = pose

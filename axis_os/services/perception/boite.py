@@ -84,7 +84,9 @@ def plan_ransac(points: np.ndarray, haut: np.ndarray = HAUT, seuil_m: float = 0.
         return None
     q = points[meilleur]
     centre = q.mean(axis=0)
-    _, _, vt = np.linalg.svd(q - centre)
+    # Réduite : seuls les axes comptent (complète, une matrice N × N : 29 Go pour
+    # le dessus d'un carton vu de près, à la pose de prise).
+    _, _, vt = np.linalg.svd(q - centre, full_matrices=False)
     normale = vt[2] if vt[2] @ haut > 0 else -vt[2]
     if normale @ haut < math.cos(math.radians(angle_max_deg)):
         normale = np.asarray(haut, dtype=float)
@@ -144,12 +146,16 @@ def _distance_boite(q: np.ndarray, demi: np.ndarray) -> np.ndarray:
 
 def ajuster_boite(points: np.ndarray, dims: Tuple[float, float, float],
                   vers_camera: np.ndarray, haut: np.ndarray = HAUT,
-                  cellule_m: float = 0.02) -> Optional[BoiteEstimee]:
+                  cellule_m: float = 0.02, bord: str = "avant") -> Optional[BoiteEstimee]:
     """Boîte de dimensions connues `dims` (largeur entre les mains,
     profondeur, hauteur ; celles de l'app) ajustée aux `points` (N × 3, dans
     un repère où `haut` est la verticale ; la caméra du côté de
     `vers_camera`, horizontal, depuis le carton). None si trop peu de points
-    au-dessus de la table."""
+    au-dessus de la table. `bord` : le bord du dessus d'où se compte la
+    profondeur quand il n'est pas vu en entier : « avant » (tourné vers la
+    caméra : une main devant le carton n'y est pas), ou « fond » (de tout
+    près, le bord avant sort de l'image par le bas : essai GPU du 3 décembre
+    2026, 14 h 08, à la pose de prise)."""
     largeur, profondeur, hauteur = dims
     p = np.asarray(points, dtype=float)
     p = p[np.all(np.isfinite(p), axis=1)]
@@ -207,7 +213,8 @@ def ajuster_boite(points: np.ndarray, dims: Tuple[float, float, float],
     pu, pv = plat @ u, plat @ v
     du_, dv_ = plat_dessus @ u, plat_dessus @ v
     avant, fond = float(np.quantile(du_, 0.01)), float(np.quantile(du_, 0.99))
-    cu = (avant + fond) / 2 if fond - avant >= 0.85 * profondeur else avant + profondeur / 2
+    cu = (avant + fond) / 2 if fond - avant >= 0.85 * profondeur else \
+        fond - profondeur / 2 if bord == "fond" else avant + profondeur / 2
     gv, dv = float(np.quantile(dv_, 0.01)), float(np.quantile(dv_, 0.99))
     cv = (gv + dv) / 2
     centre_plat = cu * u + cv * v
@@ -309,7 +316,7 @@ def rotation_dessus(points: np.ndarray, axe: np.ndarray, haut: np.ndarray = HAUT
     if meilleur is None or meilleur.sum() < min_points // 2:
         return None
     q = pts[meilleur]
-    _, sv, vt = np.linalg.svd(q - q.mean(axis=0))
+    _, sv, vt = np.linalg.svd(q - q.mean(axis=0), full_matrices=False)
     if sv[2] / math.sqrt(len(q)) > residu_max_m:
         return None
     n = vt[2] if vt[2] @ haut > 0 else -vt[2]

@@ -108,8 +108,13 @@ def main():
                          "corrigée, comme avant #38)")
     ap.add_argument("--calibration-charge", action="store_true",
                     help="refaire la calibration de charge même si le profil en a une")
-    ap.add_argument("--masse-reference", type=float, default=1.0, metavar="KG",
-                    help="masse de référence de la calibration de charge (défaut 1.0 kg)")
+    # 0,5 kg (essai GPU du 3 décembre 2026, 14 h 08) : la calibration la pèse au
+    # serrage de prise, sans serrer plus (8 N visés, frottement 0,8 : la marge 2
+    # jusqu'à 0,65 kg ; la masse de 1 kg, serrée à 7 N, n'y était tenue qu'à
+    # 1,15), la masse des cartons que ces mains portent (0,88 kg au plus en
+    # posture de port), des bras qui cèdent moitié moins (test_masse_reference).
+    ap.add_argument("--masse-reference", type=float, default=0.5, metavar="KG",
+                    help="masse de référence de la calibration de charge (défaut 0.5 kg)")
     # Campagne de cartons variés (après le premier tri réussi) : N cartons tirés
     # comme dans test/test_campagne_cartons.py (axis_os/testing/cartons.py,
     # même graine, mêmes cartons), pris un à un comme la collecte VLA (sans
@@ -182,7 +187,7 @@ def main():
         BaseState, LocomotionService, LocomotionState,
     )
     from axis_os.hal.drivers.isaac_sim.bruit_couples import BruitCouples
-    from axis_os.services.manipulation.cinematique import ModeleBras
+    from axis_os.services.manipulation.cinematique import ChaineBras, ModeleBras
     from axis_os.services.manipulation.estimation import HauteurBassin, inclinaison_mains
     from axis_os.services.manipulation.prise import CalibrationMains, MesuresBras, ReglagesPrise
     from axis_os.services.manipulation.service import (
@@ -629,6 +634,10 @@ def main():
                                 journal=lambda m: journaliser(f"[{sim_t[0]:7.1f}s] {m} ; "
                                                               f"{cartons_reels()}"))
 
+    # Du bassin au torse (articulations de la taille) : l'axe du torse, la
+    # référence de la rotation vue (rotation_tete).
+    chaine_torse = ChaineBras.depuis_urdf("left", fin="torso_link")
+
     def rotation_tete():
         """Rotation (degrés) du carton tenu autour de la ligne des mains, vue
         par la caméra de profondeur de la tête : signal du vrai G1, sans
@@ -640,16 +649,42 @@ def main():
         rotation_vue vide pendant que le carton tournait de 50°) : assez de
         points, sur un plan net (résidu), sinon None. L'OS ne s'en sert que
         pour arrêter et reposer (rotation_vue_max_deg), jamais pour
-        autoriser."""
+        autoriser.
+
+        Par rapport à l'axe vertical du TORSE (MesuresBras.rotation), le
+        repère où les mains sont tenues : d'après la centrale inertielle et les
+        articulations de la taille. Un carton qui ne glisse pas entre les
+        paumes s'y lit au même angle, que le bassin tangue à la marche ou que
+        le torse se redresse ; l'OS retire l'angle lu à la prise
+        (rotation_vue_ref). Essai GPU du 3 décembre 2026, 14 h 08 : le carton
+        posé à plat se lisait déjà à +2,55° (bassin penché de 2,6° debout), et
+        l'OS jugeait cet angle comme une rotation entre les paumes."""
         if manip.etat not in (Etat.LEVAGE, Etat.RAMENER, Etat.TENU) or manip.objet is None:
             return None
         try:
             modele_c = mesures_bras.modele.au_contact(manip.r.contact_main_m)
-            g_, d_ = modele_c.mains({j: read_state().joint_pos[j] for j in chaine_bras})
+            q_ = {j: read_state().joint_pos[j] for j in chaine_bras}
+            g_, d_ = modele_c.mains(q_)
             o_ = manip.objet
-            c_b = (g_ + d_) / 2.0
-            p_, q_ = robot.get_world_pose()
-            r_w = quat_wxyz_to_matrix(q_)
+            p_ = robot.get_world_pose()[0]
+            r_bassin = rotation_imu()
+            cap_ = math.atan2(float(r_bassin[1, 0]), float(r_bassin[0, 0]))
+            r_w = np.array([[math.cos(cap_), -math.sin(cap_), 0.0],
+                            [math.sin(cap_), math.cos(cap_), 0.0], [0.0, 0.0, 1.0]])
+            g_, d_ = [r_w.T @ (r_bassin @ m_) for m_ in (g_, d_)]
+            # Le torse dans le repère du bassin redressé (son cap seul) : la
+            # rotation se compte depuis son axe, dans son repère (plus bas).
+            r_t = r_w.T @ (r_bassin @ chaine_torse.pose(q_)[1])
+            # Le centre du carton, là où l'OS l'a estimé au serrage : sous la
+            # ligne des mains de ligne_cg (prise en pendule), pas sur elle.
+            # Essais GPU du 26 novembre et du 3 décembre 2026 : centré sur la
+            # ligne, 5,8 à 6,1 cm trop haut, le cadre manquait le dessus dès le
+            # ramené (vue vide à 68 lectures sur 126 au ramené, à toutes au port).
+            lig_ = manip.ligne_cg or (0.0, 0.0)
+            u_ = np.cross([0.0, 0.0, 1.0], g_ - d_)
+            u_ = u_ / max(1e-9, float(np.linalg.norm(u_)))
+            u_ = u_ if u_[0] >= 0.0 else -u_               # vers l'avant, loin du robot
+            c_b = (g_ + d_) / 2.0 - lig_[0] * u_ - np.array([0.0, 0.0, lig_[1]])
             # Les quatre coins du dessus ; le cadre, ramené dans l'image.
             coins_ = np.array([c_b + np.array([sx * o_.profondeur, sy * o_.largeur,
                                                o_.hauteur]) / 2.0
@@ -662,7 +697,11 @@ def main():
                 return None
             uv_, z_, (w_, h_) = proj_
             if np.any(z_ < 0.1):
-                return None
+                # Au port, le carton près de la tête : ses coins proches sous le
+                # plan de la caméra, leur projection n'a plus de sens (essais GPU :
+                # la vue vide au port). Le cadre : toute l'image ; la sélection en
+                # 3D (dedans_) y garde le dessus du carton.
+                uv_ = np.array([[0.0, 0.0], [float(w_), float(h_)]])
             (u0, v0) = np.clip(uv_.min(axis=0), 0.0, [w_, h_])
             (u1, v1) = np.clip(uv_.max(axis=0), 0.0, [w_, h_])
             if u1 - u0 < 8 or v1 - v0 < 8:          # dessus hors de l'image
@@ -673,6 +712,7 @@ def main():
             dedans_ = np.all(np.abs(pts_b - c_b) <= np.array(
                 [o_.profondeur, o_.largeur, o_.hauteur]) / 2.0 + 0.03, axis=1) \
                 & (pts_b[:, 2] > c_b[2])
+            pts_b, g_, d_ = pts_b @ r_t, r_t.T @ g_, r_t.T @ d_      # repère du torse
             return rotation_dessus(pts_b[dedans_], g_ - d_)
         except Exception:                           # noqa: BLE001 — vue en panne : sans elle
             return None
@@ -1181,8 +1221,10 @@ def main():
             c = cartons[suivant[0]]
             suivant[0] += 1
             ct = c["tire"]
+            # Un carton seul sur la table : la pré-saisie avec le jeu d'avant (5 cm).
             facade.cfg = remplacer(facade.cfg, largeur=ct.largeur, profondeur=ct.profondeur,
-                                   hauteur=ct.hauteur, presaisie_ajustee=True)
+                                   hauteur=ct.hauteur, presaisie_ajustee=True,
+                                   jeu_presaisie_m=None)
             # Repère du test : bord de table en x = 0, table vers +x, y à gauche.
             # Ici, le robot aborde la table de prise vers +y : sa gauche est -x.
             dx, dy, _ = place_sur_table(ct)
@@ -1360,19 +1402,54 @@ def main():
                           # Le poids de la marge, pesé une fois bras immobiles
                           # (poids_os_n : la charge lue à chaque instant).
                           "poids_pese_n", "resserrages_port", "taille_lacet_rad",
-                          "taille_roulis_rad", "taille_tangage_rad"])
+                          "taille_roulis_rad", "taille_tangage_rad",
+                          # Essai GPU du 3 décembre 2026, 14 h 08 : les angles
+                          # carton_roulis/tangage sont ceux des axes du carton
+                          # (voir orientation_carton) ; ceux-ci, ceux des axes du
+                          # robot (penche_carton), et le bassin par rapport à la
+                          # verticale, la référence de la rotation vue par l'OS.
+                          "carton_tangage_ligne_deg", "carton_roulis_avant_deg",
+                          "bassin_tangage_deg", "bassin_roulis_deg", "rotation_vue_ref_deg"])
     pas_releve = [0]
     suivi_port = {"actif": False}
 
     def orientation_carton(c_):
         """VÉRITÉ SIMULATION : (roulis, tangage, lacet) du carton `c_` dans le
-        repère du bassin (degrés, ZYX), et son centre dans ce repère."""
+        repère du bassin (degrés, ZYX), et son centre dans ce repère. Angles
+        d'Euler dans les axes du CARTON : un carton T1 tenu par ses faces a sa
+        largeur (son axe x) le long de la ligne des mains, son lacet à ±90° du
+        bassin ; son roulis y est la rotation autour de la ligne des mains (de
+        signe opposé à celle de penche_carton), son tangage celle autour de
+        l'axe avant (essai GPU du 3 décembre 2026, 14 h 08 : lus à l'envers)."""
         pc_, qc_ = c_["obj"].get_world_pose()
         r_ = quat_wxyz_to_matrix(robot.get_world_pose()[1]).T @ quat_wxyz_to_matrix(qc_)
         roulis_ = math.degrees(math.atan2(r_[2, 1], r_[2, 2]))
         tangage_ = math.degrees(math.asin(max(-1.0, min(1.0, -r_[2, 0]))))
         lacet_ = math.degrees(math.atan2(r_[1, 0], r_[0, 0]))
         return (roulis_, tangage_, lacet_), vers_robot(pc_)
+
+    def penche_carton(c_):
+        """VÉRITÉ SIMULATION : (roulis autour de l'axe avant du bassin,
+        tangage autour de son axe y, la ligne des mains ; degrés), le dessus
+        du carton `c_` par rapport à l'axe vertical du bassin, quels que
+        soient les axes du carton (le juge, le port), et son lacet ; et son
+        centre (repère du bassin). Tangage positif : le dessus penché vers
+        l'avant (le sens de rotation_dessus, la vue de l'OS)."""
+        pc_, qc_ = c_["obj"].get_world_pose()
+        r_ = quat_wxyz_to_matrix(robot.get_world_pose()[1]).T @ quat_wxyz_to_matrix(qc_)
+        n_ = r_[:, 2]                                  # normale du dessus, repère du bassin
+        roulis_ = math.degrees(math.atan2(-float(n_[1]), float(n_[2])))
+        tangage_ = math.degrees(math.atan2(float(n_[0]), float(n_[2])))
+        lacet_ = math.degrees(math.atan2(r_[1, 0], r_[0, 0]))
+        return (roulis_, tangage_, lacet_), vers_robot(pc_)
+
+    def bassin_vertical():
+        """VÉRITÉ SIMULATION : (tangage, roulis) du bassin par rapport à la
+        verticale (degrés, mêmes sens que penche_carton) : un carton posé à
+        plat se lit, dans le repère du bassin, à l'opposé."""
+        z_ = quat_wxyz_to_matrix(robot.get_world_pose()[1]).T @ np.array([0.0, 0.0, 1.0])
+        return (-math.degrees(math.atan2(float(z_[0]), float(z_[2]))),
+                math.degrees(math.atan2(float(z_[1]), float(z_[2]))))
 
     def relever_prise(t):
         rel_ = manip.releve_fermeture()
@@ -1395,6 +1472,10 @@ def main():
         port_ = (*rp_, *dp_, rel_.get("marge_frottement"), rel_.get("poids_pese"),
                  rel_.get("resserrages"),
                  *(ta_.get(f"waist_{a}_joint") for a in ("yaw", "roll", "pitch")))
+        # Axes du robot (penche_carton), le bassin par rapport à la verticale,
+        # la référence de la rotation vue (OS).
+        pe_ = penche_carton(c_)[0][:2] if c_ is not None else (None, None)
+        axes_ = (pe_[1], pe_[0], *bassin_vertical(), rel_.get("rotation_vue_ref"))
 
         def f3(v):
             return "" if v is None else f"{v:.3f}"
@@ -1411,7 +1492,8 @@ def main():
                                    m_["face_commandee"], m_["face_mesuree"])]
                 + [f3(m_["couples"].get(f"{cote_}_{a}_joint")) for a in ARTIC_CSV]
                 + [f3(m_["angles"].get(f"{cote_}_{a}_joint")) for a in ARTIC_CSV]
-                + [f3(v) for v in (*lig_, *ch_, rel_["rotation_vue"], *ori_, *rel_c, *rel_p, *port_)])
+                + [f3(v) for v in (*lig_, *ch_, rel_["rotation_vue"], *ori_, *rel_c, *rel_p, *port_,
+                                   *axes_)])
     print(f"  juge des contacts (vérité simulation) : "
           + (f"actif ({capteurs.methode}) sur {capteurs.corps}" if juge else "indisponible")
           + (f" — {' ; '.join(capteurs.raisons)}" if capteurs.raisons else ""), flush=True)
@@ -1757,7 +1839,10 @@ def main():
                 juge.pas(sim_t[0], fermeture=e_ is Etat.FERMETURE, estimes=manip.contacts_estimes)
                 c_or = carton_aux_mains(0.35)
                 if c_or is not None:
-                    (ro_, ta_, _), _ = orientation_carton(c_or)
+                    # Axes du robot : le tangage autour de la ligne des mains,
+                    # quels que soient les axes du carton (essai GPU du 3 décembre
+                    # 2026, 14 h 08 : les angles du carton, lus à l'envers).
+                    (ro_, ta_, _), _ = penche_carton(c_or)
                     juge.noter_orientation(e_.name.lower(), ro_, ta_)
                 if e_ is Etat.PLACEMENT:
                     juge.noter_lacet("placement", lacet_carton())
@@ -1776,7 +1861,7 @@ def main():
             if suivi_port.get("actif"):
                 c_or = carton_aux_mains(0.35)
                 if c_or is not None:
-                    (ro_, ta_, _), _ = orientation_carton(c_or)
+                    (ro_, ta_, _), _ = penche_carton(c_or)
                     if abs(ta_) > abs(suivi_port["tangage"]):
                         suivi_port["tangage"] = ta_
                     if abs(ro_) > abs(suivi_port["roulis"]):

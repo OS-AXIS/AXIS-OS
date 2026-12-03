@@ -1152,6 +1152,7 @@ class SimulatedRobot:
         self._decalage_prise = float(m[0] - c[0])
         zc = (g[2] + d[2]) / 2.0 if self._contacts_prise is None else float(self._contacts_prise[2])
         self._centre_tenu = np.array([c[0] - m[0], c[1] - m[1], proche.position[2] - zc])
+        self._lacet_tenu = proche.lacet - self.heading  # son lacet par rapport au robot
         self._pose_prise = tuple(proche.position)      # où il reposait sur la table
         self.rotation_objet_deg = 0.0
         self.glissement_m, self._glissement_v = 0.0, 0.0
@@ -1274,10 +1275,14 @@ class SimulatedRobot:
             (lg, cg, n), (ld, cd, _) = eq["left"], eq["right"]
             self._centre_tenu = self._centre_tenu + (ld - lg) / (1.0 / cg + 1.0 / cd) * n
         if self._centre_tenu is not None:
-            # Il garde sa place par rapport aux points de contact.
+            # Il garde sa place par rapport aux points de contact, et son lacet
+            # par rapport au robot : serré, il tourne avec lui (sans quoi, le
+            # robot qui vire en chemin vers le poste de dépose, il tournait
+            # entre les paumes jusqu'à leur échapper).
             c, s_ = math.cos(self.heading), math.sin(self.heading)
             dx, dy, dz = (float(v) for v in self._centre_tenu)
             milieu = milieu + np.array([c * dx - s_ * dy, s_ * dx + c * dy, dz])
+            self.held.lacet = self.heading + self._lacet_tenu
         if self.manipulation.objet is None and self.manipulation.etat in (Etat.LIBRE, Etat.LACHER):
             self.held.position = (float(milieu[0]), float(milieu[1]),
                                   float(milieu[2]))

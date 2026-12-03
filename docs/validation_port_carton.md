@@ -2328,10 +2328,12 @@ les paumes. Le biais bras pliés est réel (+6 à +7 % sur les deux ports où le
 carton est resté immobile), mais aucune décision ne lit ce poids-là en absolu
 avec une calibration valide : la marge du port se juge sur la pesée seule
 (§16.3), la chute de poids depuis le niveau lu dans la même posture ; sans
-calibration, il ne sert qu'au plus prudent des deux. Le corriger demande de
-peser aussi la masse de référence en posture de port et change le contrat de
-la calibration (gains des deux coudes seuls, partagés moitié-moitié,
-`test_calibration_charge`) : à décider, pas fait ici.
+calibration, il ne sert qu'au plus prudent des deux. Le corriger demanderait
+de peser aussi la masse de référence en posture de port, et changerait le
+contrat de la calibration (gains des deux coudes seuls, partagés
+moitié-moitié, `test_calibration_charge`). **Décision (3 décembre 2026, PR
+#47) : pas de calibration en posture de port pour l'instant, le déroulé
+actuel est gardé ; à revoir après le premier dépôt sur GPU.**
 
 ### 19.2 Trop lourd pour ces mains en posture de port
 
@@ -2394,3 +2396,165 @@ le colis. Carton encore tenu : à reposer, comme avant.
 Tests : `test_pesee_decollee` (les relevés des quatre essais, robot simulé
 aux bras souples), `test_port_trop_lourd`, `test_juge_masse_reference`,
 `test_mains_vides` ; aucun test existant modifié.
+
+## 20. Essai T1 du 3 décembre 2026, 14 h 08 : fausse rotation vue, carton poussé, calibration non faite
+
+Essai GPU de main après la PR #47 (zip `t1_20261203_1408`), T1 avec
+`--masse-carton 0.5`, arrêté à 131 s, aucun carton trié. La calibration de
+charge (masse de 1 kg) est reposée : « carton tourné de +6° autour de la ligne
+des mains (caméra de tête ; au plus 6°) ». 1er essai du carton rouge : poussé
+par la main gauche pendant l'insertion, mains fermées sur sa place d'avant
+(« fermeture au bout de sa course sans contact »). 2e essai : reposé à la fin du
+levage prolongé, « tourné de +6° », le juge disant « −1,8° ». Relevés de
+l'essai rejoués : `test/donnees/t1_rotation_20261203_1408.csv` (levages de la
+masse et du 2e essai, les deux mains).
+
+### 20.1 La rotation vue : l'axe du bassin pris pour la verticale, sans référence à la prise
+
+Mesuré :
+- les angles du juge sont des angles d'Euler dans les axes du CARTON, dont la
+  largeur (axe x) est le long de la ligne des mains (lacet −91 à −94° dans le
+  repère du bassin) : son « roulis » est la rotation autour de la ligne des
+  mains, son « tangage » (le « −1,8° ») celle autour de l'axe avant (une main
+  plus haute). Le banc écrit désormais aussi les angles dans les axes du
+  robot (`penche_carton`), le bassin par rapport à la verticale et la
+  référence de l'OS (cinq colonnes de plus au relevé) ;
+- la caméra suivait la vraie rotation autour de la ligne des mains à 0,20°
+  près (98 lectures du levage ; +6,00° pour +6,11°). Mais le carton encore
+  posé à plat se lisait déjà à +2,55° (la masse à +2,30°) : l'angle était
+  compté depuis l'axe du bassin, penché de 2,6° debout, et l'OS jugeait cet
+  angle comme une rotation entre les paumes. Depuis la prise : 3,5° pour le
+  carton, 3,7° pour la masse, sous les 6° ;
+- le cadre de la vue supposait le carton centré sur la ligne des mains (5,8 à
+  6,1 cm trop haut : prise en pendule) et l'abandonnait dès qu'un coin du
+  dessus passait à moins de 10 cm du plan de la caméra : vue vide au ramené
+  (68 lectures sur 126 à 8 h 30) et à toutes les lectures du port (0 sur 15 à
+  8 h 30, 0 sur 14 le 26 novembre).
+
+Corrigé :
+- OS : la rotation vue se juge depuis la prise. La référence
+  (`rotation_vue_ref`) est la médiane des lectures du levage tant que les
+  mains mesurées ne sont pas montées de `montee_reference_vue_m` (0,5 cm)
+  depuis le serrage, le carton encore posé (à 14 h 08 il commence à bouger à
+  0,6 cm de montée, quitte la table de 1,5 à 2 cm) ; seuil atteint (6°
+  compris), reposé. Seuils inchangés (6° pour la vue, 10° pour les mains).
+- Banc : l'angle compté depuis l'axe du TORSE (centrale inertielle et
+  articulations de la taille ; `MesuresBras.rotation`), le repère où les mains
+  sont tenues ; le carton cadré sous la ligne des mains (`ligne_cg`) et, ses
+  coins proches passés sous le plan de la caméra, toute l'image (la sélection
+  en 3D garde son dessus). Pas la verticale : un carton tenu sans glisser y
+  tourne avec le bassin qui tangue à la marche (±2°) et avec le torse qui se
+  redresse après une prise penchée (§20.4).
+
+À 14 h 08, avec la correction : la masse, 3,7° depuis la prise, et le carton
+du 2e essai, 3,5° (lectures rejouées dans l'OS : référence +2,53°, 3,47° au
+plus), n'auraient pas été reposés. Tourné de 6° (6° compris), 10° ou −6°
+depuis la prise : reposé. Carton immobile soulevé de 2 à 8 cm, et au port :
+0,00° depuis la prise (caméra du banc rendue).
+
+Tests : `test_rotation_vue_depuis_prise`.
+
+### 20.2 Carton poussé pendant l'insertion
+
+Mesuré : le carton revu à la pose d'attente à sa place (0,0 cm) ; arrêté à la
+pose de prise, il était à 2,4 cm de l'axe du robot (2,0 au 2e essai ;
+l'accostage tolère 1,5 cm et 2,3° de cap). La pré-saisie fixe
+(`roulis_presaisie`) ne laisse que 27,2 cm entre les paumes aux points de
+contact, 1,6 cm de chaque côté d'un carton de 24 cm : la main gauche entrait
+de 0,8 cm dans sa face (0,4 au 2e essai). Pendant l'insertion (74 à 75 s),
+elle l'a poussé de 9,6 cm et tourné de −7,2° (juge) ; l'OS ne l'a pas revu et
+a fermé les mains sur sa place d'avant.
+
+Corrigé :
+- pré-saisie à la largeur du carton visé, `ConfigFacade.jeu_presaisie_m`
+  (3,5 cm) de chaque côté, par défaut (`presaisie_ajustee`) : 1,1 cm de reste
+  au décalage de 2,4 cm, et 1,1 cm au carton voisin (40 cm d'axe à axe) ;
+  5 cm (`jeu_ouverture_m`) touchaient le voisin. Un carton seul sur sa table
+  (campagne du banc) garde 5 cm ;
+- contrôle avant la prise (phase CONTROLE de la façade) : arrivé à la pose de
+  prise, robot immobile, le carton revu sur deux images prises après l'arrêt,
+  son dessus en partie (le bord avant sort de l'image : boîte comptée depuis
+  le bord du fond, `ajuster_boite(bord="fond")`). À plus de 2 cm ou 4° de
+  l'observation : poussé, pas de prise ; recul à la pose d'attente, revu en
+  entier (un réalignement, au plus `realignements_max`). Pas revu en 3 s :
+  pas de prise non plus, nouvel accostage. Sans caméra de profondeur : pas de
+  contrôle, comme avant.
+
+À 14 h 08, avec la correction : à 2,4 cm de l'axe, la main ne touche plus le
+carton ; poussé quand même (9,6 cm, 7,2°), il est vu à la pose de prise, sans
+fermeture à l'aveugle ; l'effleuré du 2e essai (1,5 cm, 2,5°) reste sous les
+tolérances (le recalage au toucher s'en charge).
+
+Tests : `test_carton_pousse`.
+
+### 20.3 Masse de référence de la calibration : 0,5 kg
+
+Mesuré à 14 h 08 : pour 4 cm commandés au levage d'essai, les mains montent de
+1,0 cm sous la masse de 1 kg, de 1,8 cm sous le carton de 0,5 kg. La
+calibration pèse la masse au serrage de prise, sans serrer plus : 7,0 N par
+main sous 1 kg (médiane du levage), une marge de frottement de 1,14, sous le
+facteur 2 que l'OS exige pour porter ; 7,3 N sous 0,5 kg, 2,39. Au serrage
+visé (`force_serrage_n`, 8 N) et au frottement prudent (0,8), la marge 2 tient
+jusqu'à 0,65 kg. La calibration elle-même a échoué sur la rotation vue
+(§20.1), pas sur la masse.
+
+Choisi : 0,5 kg (banc T1 par défaut, `lancer_t1.sh`,
+docs/PREMIERE_MISE_EN_ROUTE.md) : la plus lourde des masses rondes que le
+serrage de prise tient avec la marge 2, la masse des cartons que ces mains
+portent (0,88 kg au plus en posture de port, §19.2). Vérifications de la
+calibration inchangées (masse déclarée de 0,5 à 1,2 kg, gains des coudes de
+0,85 à 1,15).
+
+Contrepartie, mesurée (robot simulé dans la scène T1, huit tirages du bruit
+des couples du banc, calibration des couples du démarrage puis celle de la
+façade) : calibration acceptée 4 fois sur 8 à 0,5 kg, 6 à 0,75 kg, 7 à 1 kg ;
+plus légère, la masse laisse plus de poids aux biais résiduels des couples.
+Refusée, rien ne change (gains d'avant), l'OS le dit et pèse sans les
+corriger (de −5,3 à +9,5 % sur ces tirages) ; acceptée, le carton de 0,5 kg
+est pesé ensuite à 3,4 % près (0,5 kg) ou 3,7 % (1 kg). Sur le banc (8 h 30,
+1 kg : 5,06 et 4,62 N par main pour 4,91), les mêmes écarts donneraient à
+0,5 kg des gains de 1,04 à 1,09 et de 0,88 à 0,94 : dans les bornes, plus près
+d'elles.
+
+Tests : `test_masse_reference`.
+
+### 20.4 Le rejeu complet, et ce qui bloquait encore sur le chemin du port
+
+`test_rejeu_1408_complet` : le robot simulé dans la scène T1 (carte, table de
+prise, postes de dépose), le bruit des couples du robot du banc (graine 3),
+la calibration des couples du démarrage (résidu 0,11 N·m ; 0,10 à 14 h 08), la
+vue de la caméra de tête décalée de +2,55° comme à 14 h 08, la caméra de
+profondeur rendue :
+1. calibration à 0,5 kg : masse revue avant de fermer (0,3 cm), pesée
+   4,8 N, gains des coudes 0,874 et 1,047, reposée ;
+2. carton rouge de 0,5 kg : revu avant de fermer (0,1 cm), pesé 5,07 N pour
+   4,91 (+3,3 %), référence de la vue +2,55°, 0,00° depuis la prise, marge 3,34
+   jugée base arrêtée avant le premier pas ;
+3. porté jusqu'au poste A, aucun transport interrompu ;
+4. posé sur le plateau du poste A, mains ouvertes, jamais tombé, aucune
+   consigne refusée par le garde-fou.
+
+Trouvé en chemin :
+- la caméra voit désormais le port (vide avant, §20.1) : comptée depuis la
+  verticale, un carton tenu sans glisser y aurait tourné avec le bassin qui
+  tangue à la marche (±2,00° pour ±2°) — ajoutés aux 3,5° du pendule de
+  14 h 08, près des 6° — et de 6,00° avec un torse redressé de 6° : reposé à
+  tort au port. Depuis l'axe du torse : 0,00° dans les deux cas
+  (`test_rotation_vue_depuis_prise`) ;
+- le robot simulé portait pour la première fois un carton en virant (cap de
+  90 à 34° vers le poste A) : le carton tenu gardait le lacet du monde,
+  tournait entre les paumes et leur échappait (69,6 s). Il tourne désormais
+  avec le robot, comme un carton serré ;
+- le rejeu doit faire, comme le banc, la calibration des couples du
+  démarrage : sans elle, les biais du bruit des couples restent, et la
+  calibration à 0,5 kg trouve des gains de 0,46 et 1,15, refusée.
+
+Ce qui reste à voir sur GPU : aucun port d'un carton de 0,5 kg n'a encore été
+relevé. Au port de 22 h 04 (19 novembre), le juge dit 0,7 à 3,8° depuis la
+prise ; les cartons de 1 kg portés à une marge sous 2 ont tourné au-delà
+(26 novembre, 15 h 29 : −10,8° à 1,72), de vraies rotations, que la vue
+détecte.
+
+Ne change pas : JointSafetyGuard, GardienProximite, VLAService, les
+plafonds de couple, le facteur 2, μ 0,8, les hystérésis, la marge jugée base
+arrêtée, la détection de rotation (6° et 10°), le poids qui chute.
