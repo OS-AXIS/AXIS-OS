@@ -2738,7 +2738,7 @@ class ManipulationService(IService):
         duree = self._duree_levage or r.duree_levage_test_s
         q, fini = self._interp_c(duree)
         self._ecrire_q(q)
-        tourne = self._surveiller_rotation(tau, levage=True)
+        tourne = self._surveiller_rotation(tau)
         if tourne:
             self._reposer(tourne)
             return
@@ -3654,7 +3654,7 @@ class ManipulationService(IService):
                        float(np.mean([v[1] for v in self._hist_charge])))
         return self.charge
 
-    def _surveiller_rotation(self, tau: Optional[Dict[str, float]], levage: bool = False) -> str:
+    def _surveiller_rotation(self, tau: Optional[Dict[str, float]]) -> str:
         """Objet tenu : tourne-t-il autour de la ligne des mains ? La
         caméra de tête, quand elle le voit (en entier, ou son dessus en
         partie), au-delà de `rotation_vue_max_deg` (jamais plus que
@@ -3686,7 +3686,9 @@ class ManipulationService(IService):
         # montee_reference_vue_m (l'objet encore posé, il ne peut pas tourner),
         # est la référence, retirée de chaque lecture ; lu plus tard, jamais
         # (une rotation déjà commencée y serait effacée). Sans lecture alors :
-        # 0, l'objet supposé posé à plat. `levage` : appelé du levage.
+        # 0, l'objet supposé posé à plat. Un service construit sans __init__
+        # (rejeux de relevés) n'a pas d'état : il n'est pas au levage.
+        levage = getattr(self, "etat", None) is Etat.LEVAGE
         if levage and not self._ref_vue_figee:
             montee = self._montee_mesuree()
             if montee is None or montee >= r.montee_reference_vue_m:
