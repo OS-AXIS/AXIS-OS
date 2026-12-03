@@ -233,6 +233,16 @@ class TriColis:
             return
         self._bloque_s, self._blocage_signale = 0.0, False
         if self.etat in ("LIVRER", "RAMENER") and self.robot.manipulation() == "ECHEC":
+            if getattr(self.robot, "mains_vides", lambda: False)():
+                # Le colis s'est échappé, les mains sont vides : on les rouvre
+                # et les ramène au repos (rien à lâcher), puis on appelle un
+                # humain pour le colis (essai GPU du 3 décembre 2026 : « bras
+                # TENU » jusqu'à la fin, mains vides).
+                self._alerte("colis échappé des mains pendant le transport — bras ramenés "
+                             "au repos, arrêt propre, intervention requise")
+                self.robot.reinitialiser_manipulation()
+                self._aller("REPOS")
+                return
             # Le colis en main n'est plus tenu comme il faut (penché malgré
             # la correction) : on ne marche pas avec, on appelle un humain.
             self._alerte("colis mal tenu pendant le transport — arrêt propre, "
@@ -569,3 +579,10 @@ class TriColis:
 
     def _etat_arret(self) -> None:
         pass
+
+    def _etat_repos(self) -> None:
+        """Mains vides, bras qui se rouvrent : l'arrêt une fois au repos
+        (LIBRE), ou passé delai_manip_s."""
+        if self.robot.manipulation() == "LIBRE" or self._temps_etat > self.cfg.delai_manip_s:
+            self.termine = True
+            self._aller("ARRET")

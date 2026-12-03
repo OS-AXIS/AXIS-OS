@@ -1203,7 +1203,12 @@ class RobotContext:
             return refused("REFUSED", self._code_refus_manipulation(str(r.reason)),
                            str(r.reason))
         res = self._attendre_manipulation(
-            lambda: manip.etat is Etat.TENU,
+            # Tenu, et la marge du port jugée base arrêtée : sinon resserré aux
+            # plafonds sans y arriver, il est reposé (TOO_HEAVY), jamais rendu HELD.
+            # Port interrompu au départ (a_reposer) : tenu, rendu HELD comme
+            # avant, jamais lâché en l'air par le reinitialiser() d'un délai.
+            lambda: manip.etat is Etat.TENU and (getattr(manip, "port_pret", True)
+                                                 or getattr(manip, "a_reposer", False)),
             lambda: manip.raison or "prise non confirmée" if manip.etat is Etat.ECHEC else "",
             delai, "prise")
         if res.ok:

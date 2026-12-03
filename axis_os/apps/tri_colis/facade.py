@@ -1440,9 +1440,18 @@ class FacadeServices:
         e = self.manip.etat
         if e is Etat.TENU and getattr(self.manip, "a_reposer", False):
             return "ECHEC"              # penché malgré la correction
+        if e is Etat.TENU and not getattr(self.manip, "port_pret", True):
+            # Marge du port pas encore jugée, ou resserrée avant le premier pas :
+            # la prise n'est pas finie (trop lourd ici : reposé, puis ECHEC).
+            return "EN_COURS"
         if e in (Etat.LIBRE, Etat.TENU, Etat.ECHEC):
             return e.name
         return "EN_COURS"
+
+    def mains_vides(self) -> bool:
+        """Le carton s'est échappé des mains au port (ManipulationService.mains_vides) :
+        rien entre elles, on peut les rouvrir sans rien lâcher."""
+        return self.manip.etat is Etat.ECHEC and bool(getattr(self.manip, "mains_vides", False))
 
     def raison_manipulation(self) -> str:
         """Pourquoi la dernière prise ou dépose a échoué ("" sinon)."""

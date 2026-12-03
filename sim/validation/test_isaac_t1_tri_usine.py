@@ -355,9 +355,12 @@ def main():
     # corps rigides posés : mains en caoutchouc (W3), éclairage d'entrepôt
     # (dôme et quatre lumières en diagonale, le sens réel de chaque lumière
     # au journal), capteurs du juge, puis world.reset().
+    # La masse de référence aussi : prise comme un carton à la calibration de
+    # charge, ses contacts sont jugés (essai GPU du 3 décembre 2026 : « FAUX
+    # CONTACT » des deux mains, faute de capteur sur elle).
     preparer_scene(world, stage, avant_reset=lambda: capteurs.preparer(
         stage, str(getattr(robot, "prim_path", "/World/g1")),
-        [c_["obj"].prim_path for c_ in cartons]),
+        [c_["obj"].prim_path for c_ in cartons] + [reference.prim_path]),
         journal=lambda m_: print(f"  {m_}", flush=True))
 
     g = pol.gains()
@@ -1745,7 +1748,8 @@ def main():
         if juge is not None:
             e_ = manip.etat
             if e_ is Etat.PLACEMENT and not juge.en_cours:
-                juge.debut()
+                juge.debut("masse de référence" if etat_charge["lance"] is not None
+                           and etat_charge["fin"] is None else "")
                 journaliser(f"[{sim_t[0]:7.1f}s] bassin à la prise : estimé "
                             f"{hauteur_bassin(angles_mesures(), rotation_imu()):.3f} m, vrai "
                             f"{float(robot.get_world_pose()[0][2]):.3f} m")
