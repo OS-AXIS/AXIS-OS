@@ -2147,7 +2147,10 @@ Relevé `t1_prise_20261126_1529.csv` (couples et angles bruts, 50 Hz) :
 statique qui dépend de la posture (modèle URDF des bras contre le bras simulé
 et ses mains caoutchouc) : −13 % bras tendus, +8 % bras pliés. Le même motif
 qu'aux essais du 25/11 (−5 % / +6 %) et du 20/11 (−14 % / +11 %), §16.3. Ce
-n'est pas un défaut de mesure du code : rien n'est corrigé ici.
+n'est pas un défaut de mesure du code : rien n'est corrigé ici. *Revu au §19.1
+(essai du 3 décembre) : bras tendus, ce n'était pas un biais de posture, mais
+le carton pesé encore en partie sur la table ; bras pliés, le biais est réel
+(+6 à +7 % quand le carton reste immobile entre les paumes).*
 
 **Ni une limite physique des mains à 1 kg** : au vrai poids, le serrage
 requis est de 2 × 9,81 / (2 × 0,8) = 12,3 N par main (visé 13,3). Les mains
@@ -2235,3 +2238,159 @@ Sur le code d'avant, 6 des 8 vérifications échouent : la base était libre
 Hors de cette PR, signalé : les apps du SDK (`go_to`) ne lisent ni `penche`
 ni `attente_marge` ; la marge du port n'y arrête pas la base, avant comme
 après.
+
+## 19. Essai T1 du 3 décembre 2026, 8 h 30 : pesée de 8,5 N malgré la calibration, port aux plafonds
+
+Essai GPU de main après les PR #45 et #46 (zip `t1_20261203_0830`, le même
+que `0829`), T1 sans option, cartons de 1 kg. La calibration de charge est
+faite (masse de 1 kg pesée 9,69 N ; gains des coudes 1,042 et 0,936), la prise
+du carton rouge réussit (juge : 2 vrais contacts ; ligne des mains 5,8 cm
+au-dessus du centre de gravité), la marge est jugée base arrêtée avant le
+premier pas (1,89, resserrage, 2,02). La base part, s'arrête 0,7 s plus tard
+(1,99), et le carton glisse : « le carton ne pèse plus sur les mains », port
+interrompu à 92,7 s, aucun carton au sol.
+
+### 19.1 Pesé 8,5 N pour 9,81 : le carton n'avait pas quitté la table
+
+Relevé `t1_prise_20261203_0830.csv`, les deux pesées comparées :
+
+| | masse de référence | carton rouge |
+|---|---|---|
+| emplacement sur la table | x = 4,00 | x = 3,60 |
+| lectures | 250 en 5,0 s | 100 en 2,0 s |
+| gains des coudes | non (calibration) | 1,042 et 0,936 |
+| poids lu par l'OS | 9,69 N | 8,53 N (taré 8,1) |
+| rejoué, sans gain : main G / main D | 5,2 / 4,7 N | 5,1 / 3,6 N |
+| mains mesurées montées depuis le serrage (4 cm commandés) | 0,9 cm | 1,2 cm |
+
+- **Les postures sont presque les mêmes** : tangage d'épaule droite −2,3°,
+  roulis des épaules +2,9° et +1,4°, taille à 0,2° près. Pour la même charge,
+  le modèle prévoit des couples qui changent de 0,1 à 0,2 N·m. Bras gauche :
+  c'est ce qui est mesuré, et la main gauche lit autant sur les deux (5,1 et
+  5,2 N). Bras droit : ses couples changent de 0,3 à 0,5 N·m, et la main
+  droite lit 1,1 N de moins ; la posture ne l'explique pas.
+- **Ni la durée, ni le nombre de lectures, ni la tare** : les deux pesées sont
+  stables (à ±0,09 et ±0,16 N), bras immobiles.
+- **La cause : le carton reposait encore en partie sur la table.** Pour 4 cm
+  commandés, les bras cèdent sous la charge : aux quatre pesées, les mains
+  mesurées ne sont montées que de 1,0 à 1,4 cm depuis le serrage. Au début
+  du retour, posture à peine changée (mains reculées de 1,4 cm au plus), le
+  poids lu atteint le vrai poids à 3 % près une fois les mains montées de
+  1,5 à 1,95 cm, puis le dépasse :
+
+  | essai | pesée : mains montées, poids lu | retour : 97 % du vrai poids dès | puis, au plus (mains +1,6 cm au plus) |
+  |---|---|---|---|
+  | 20/11, 21 h 37 | 1,4 cm, 8,4 N | 1,95 cm (10,1 N) | 12,2 N |
+  | 25/11, 16 h 43 | 1,0 cm, 9,3 N | 1,54 cm (9,5 N) | 10,9 N |
+  | 26/11, 15 h 29 | 1,1 cm, 8,5 N | 1,74 cm (10,1 N) | 11,1 N |
+  | 3/12, 8 h 30 | 1,2 cm, 8,5 N | 1,63 cm (9,5 N) | 10,6 N |
+
+  Bras pliés, carton en l'air, les deux mains lisent autant (3/12 : 5,6 et
+  5,9 N).
+- **Les « −13 % bras tendus » de §18.2 étaient donc ce carton posé**, pas un
+  biais de posture : la masse de référence, pesée bras tendus dans la même
+  posture à 3° près et portée tout entière, se lit 9,69 N (−1,2 % ; 9,79 au
+  rejeu sans gain). La calibration a corrigé les coudes d'après elle ; elle ne
+  pouvait rien pour un carton resté sur la table.
+
+**Correction, à la racine** (`ReglagesPrise.decollement_min_m`, 2 cm ;
+`ManipulationService._monter_encore`) : la prise n'est confirmée et le carton
+pesé qu'une fois le milieu des mains mesurées monté de 2 cm depuis le serrage,
+au-dessus des 1,5 à 1,95 cm des quatre essais. Sinon le levage continue, du
+manque, à la vitesse du levage d'essai, la commande au plus `hauteur_test_m` +
+`levage_supplementaire_max_m` (4 + 4 cm) ; au-delà, ou hors de portée :
+reposé, « carton pas décollé de la table … trop lourd pour ces bras ». Le
+journal le dit : « levage prolongé : mains mesurées montées de 1,2 cm pour
+4,0 commandés … ». La calibration de charge passe par le même levage : la
+masse de référence est pesée décollée elle aussi. Le robot simulé (2,3 cm
+mesurés) n'en est pas changé. Le seuil ne garde que 0,05 cm sur le 20/11 : le
+prochain essai GPU le dira (montée mesurée et poids pesé au journal), à
+relever si un carton y est encore posé à 2 cm.
+
+**Bras pliés** (fin du retour, base arrêtée) : même posture à 1,5 cm et 3°
+près au 25/11, au 26/11 et au 3/12 (le 20/11, OS d'avant, porte 7 cm plus
+bas). Rejoué sans gain : 25/11 10,37 N (+5,7 %), 26/11 10,54 (+7,4 %), 3/12
+9,75 (−0,6 %), 20/11 10,65 (+8,6 %) ; avec les gains des coudes du 3/12,
+presque pareil (10,41 ; 10,56 ; 9,73 ; 10,63). Le 3/12 lit 7 % de moins que
+le 26/11 dans la même posture : le carton y roulait entre les paumes (−6,7° à
+−10,8°) et s'est échappé 1,2 s plus tard. Un modèle par articulation, deux
+gains communs aux deux bras (tangage d'épaule 1,02 à 1,03, coude 0,96 à 0,98),
+calé sur la masse bras tendus et un port bras pliés, ramène la masse à 9,72 à
+9,79 N, le 25/11 et le 26/11 à 2 % près, mais met le 3/12 à −9 % et le 20/11
+à +11 %.
+
+**Critère « ±3 % bras tendus et bras pliés, sur les quatre essais » : pas
+atteint, et aucune calibration ne l'atteint sur ces relevés.** Bras tendus,
+aucun n'a de pesée statique du carton décollé (la seule d'une charge libre,
+la masse du 3/12, est à −1,2 %) : la nouvelle pesée se vérifiera au prochain
+essai GPU. Bras pliés, deux des quatre cartons tournaient ou glissaient entre
+les paumes. Le biais bras pliés est réel (+6 à +7 % sur les deux ports où le
+carton est resté immobile), mais aucune décision ne lit ce poids-là en absolu
+avec une calibration valide : la marge du port se juge sur la pesée seule
+(§16.3), la chute de poids depuis le niveau lu dans la même posture ; sans
+calibration, il ne sert qu'au plus prudent des deux. Le corriger demande de
+peser aussi la masse de référence en posture de port et change le contrat de
+la calibration (gains des deux coudes seuls, partagés moitié-moitié,
+`test_calibration_charge`) : à décider, pas fait ici.
+
+### 19.2 Trop lourd pour ces mains en posture de port
+
+- **Ce qui existait** : « trop lourd pour ces mains » n'était jugé qu'en haut
+  du levage, bras tendus, d'après le serrage atteint dans cette posture
+  (`_trop_lourd`). En posture de port, aux plafonds, la base repartait dès 2
+  (`reprise_aux_plafonds`), et sous 2 le port s'interrompait, carton tenu.
+- **Mesuré au 3/12**, en posture de port (face arrière du carton à 22 cm du
+  bassin, torse hors d'atteinte), au resserrage : tangage du poignet droit à
+  2,16 N·m pour un plafond de 2,2 (la moitié des 5 N·m du garde-fou, moins
+  0,3 de garde), le gauche à 1,5 à 1,7. Serrage total ~21,5 N (estimé ; juge
+  21 à 23 N) : marge 2,02 sur les 8,5 N pesés, 1,75 sur le vrai poids.
+- **Désormais** : la marge jugée base arrêtée avant le premier pas sous 2, le
+  resserrage aux plafonds des bras (ou aux bornes du serrage) sans y arriver
+  en `duree_resserrage_s` : trop lourd pour ces mains là où on le porte. Le
+  carton est reposé à sa place (repose sûre), la prise échoue « trop lourd
+  pour ces mains en posture de port … jamais porté » (TOO_HEAVY pour une app
+  du SDK). La prise n'est finie qu'une fois la marge du départ jugée et tenue
+  (`port_pret`) : l'app de tri la voit EN_COURS jusque-là, une app du SDK ne
+  reçoit HELD qu'alors (port interrompu au départ, à reposer : HELD comme
+  avant, jamais lâché par le `reinitialiser()` d'un délai dépassé), le banc
+  de campagne et le banc de posture attendent de même. `port_pret` est lu
+  d'un autre fil par `pick()` : la fin de l'attente de la marge s'écrit après
+  la décision du resserrage du départ, jamais avant (le test de bout en bout
+  du SDK l'a trouvé : HELD rendu un instant avant le refus).
+- **Masse maximale** à la marge 2 (μ 0,8) dans cette posture, mesurée :
+  0,8 × 21,5 / 2 = 8,6 N, **0,88 kg**. Le carton T1 de 1 kg ne s'y porte pas
+  avec la marge ; à `--masse-carton 0.5`, oui (§18.3). Le modèle donne 1,14 à
+  1,16 kg tout le long du retour, de x = 0,44 à 0,34 m, mais il est optimiste
+  aux poignets (13,2 à 15,3 N de serrage par main au plafond du tangage, 10,75
+  mesurés) : plier les bras ne l'augmente guère (+2 %, le tangage du poignet
+  limite partout, la main garde son orientation). L'appui contre le torse
+  l'augmenterait (un troisième appui, 0,8 × la force contre le torse), mais
+  le torse est hors d'atteinte dans cette posture (face arrière à 22 cm,
+  buste à 10) : à essayer, un geste qui amène le carton contre le torse.
+- Campagne du robot simulé : les cartons n° 29 et 85 (et 1003, 1013, 1021 du
+  balayage), dont le port s'interrompait au départ (« serrage perdu au port
+  malgré le resserrage », marges 1,79 à 1,94 aux plafonds) puis reposés par
+  le banc, sont désormais refusés trop lourds au départ du port et reposés
+  par l'OS : même issue, carton reposé à sa place, la raison classée « trop
+  lourd ».
+
+### 19.3 Juge : la masse de référence jugée
+
+Ses capteurs ne surveillaient que les cartons du test : pendant la
+calibration, « FAUX CONTACT » des deux mains, comptés au bilan. Le prim de la
+masse de référence est passé aux capteurs, et la prise est nommée au journal
+(« juge (vérité simulation), masse de référence, main G : … »).
+
+### 19.4 Mains vides au port
+
+Port interrompu, le poids lu sous `poids_min_n` et le serrage de chaque main
+sous `force_min_n` pendant `duree_mains_vides_s` (0,5 s) : mains vides, l'état
+passe en ECHEC (`mains_vides`), la raison au journal avec la cause vue
+d'abord (« … ; avant : le carton ne pèse plus sur les mains … »), la base
+toujours arrêtée. L'app de tri le dit, rouvre les bras
+(rien à lâcher), les ramène au repos, puis s'arrête, intervention requise pour
+le colis. Carton encore tenu : à reposer, comme avant.
+
+Tests : `test_pesee_decollee` (les relevés des quatre essais, robot simulé
+aux bras souples), `test_port_trop_lourd`, `test_juge_masse_reference`,
+`test_mains_vides` ; aucun test existant modifié.

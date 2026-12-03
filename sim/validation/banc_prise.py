@@ -242,8 +242,13 @@ class JugeContacts:
         # tombé ; le lacet seul ne le montrait pas).
         self.orientations: Dict[str, Tuple[float, float]] = {}
         self.en_cours = False
+        self.objet = ""             # ce qui est pris, s'il n'est pas un carton du test
 
-    def debut(self) -> None:
+    def debut(self, objet: str = "") -> None:
+        """Une prise commence ; `objet` la nomme au journal si ce n'est pas un
+        carton du test (la masse de référence de la calibration de charge :
+        essai GPU du 3 décembre 2026, jugée FAUX CONTACT faute de capteur)."""
+        self.objet = objet
         self.reel = {"left": None, "right": None}
         self.estimes = {"left": None, "right": None}
         self.lacets = {}
@@ -303,7 +308,8 @@ class JugeContacts:
             else:
                 verdict = "aucun contact"
             lignes.append(
-                f"juge (vérité simulation), main {nom} : contact estimé par l'OS "
+                f"juge (vérité simulation), {self.objet + ', ' if self.objet else ''}"
+                f"main {nom} : contact estimé par l'OS "
                 + (f"à {e['t']:.2f} s ({e['signal']})" if e else "non")
                 + ", contact réel "
                 + (f"à {r['t']:.2f} s ({r['force']:.1f} N)" if r else

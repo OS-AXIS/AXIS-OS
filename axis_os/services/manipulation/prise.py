@@ -208,6 +208,18 @@ class ReglagesPrise:
     # Levage lent et progressif (2 cm/s ; 5 cm/s jusqu'au 5 novembre 2026) :
     # le carton qui commence à tourner est vu avant d'être loin de la table.
     duree_levage_test_s: float = 2.0
+    # Pesé décollé de la table (essai GPU du 3 décembre 2026) : sous la charge,
+    # les bras du G1 cèdent ; pour 4 cm commandés, les mains MESURÉES ne
+    # montaient que de 1,0 à 1,4 cm depuis le serrage, et la pesée ne lisait
+    # que la part des mains, le carton encore en partie sur la table : 8,4 à
+    # 9,3 N pour 9,81 aux quatre essais. Au début du retour, posture à peine
+    # changée, le poids lu atteignait le vrai à 3 % près une fois les mains
+    # montées de 1,5 à 1,95 cm. Le levage continue donc tant que le milieu des
+    # mains mesurées n'est pas monté de `decollement_min_m` depuis le serrage
+    # (au-dessus des quatre essais), la commande au plus
+    # `levage_supplementaire_max_m` au-delà de hauteur_test_m ; sinon reposé.
+    decollement_min_m: float = 0.02
+    levage_supplementaire_max_m: float = 0.04
     essais_max: int = 2
     distance_torse_m: float = 0.10     # face arrière de l'objet porté, devant le bassin
     hausse_transport_m: float = 0.05
@@ -295,6 +307,12 @@ class ReglagesPrise:
     # pendant duree_perte_s, pour qu'un carton qui glisse ou s'échappe soit vu
     # en 0,3 s au plus (avant : moyenne de 0,3 s, puis 0,3 s, ~0,5 s en tout).
     duree_perte_s: float = 0.15
+    # Port interrompu, carton échappé (essai GPU du 3 décembre 2026 : glissé,
+    # « bras TENU » jusqu'à la fin) : les mains sont dites vides quand, sur
+    # `duree_mains_vides_s`, le poids lu (médiane) reste sous poids_min_n et le
+    # serrage de chaque main (médiane) sous force_min_n ; l'état passe alors en
+    # ECHEC (mains_vides), et l'app peut rouvrir les bras sans rien lâcher.
+    duree_mains_vides_s: float = 0.5
     # Au port, la chute se juge depuis le niveau lu au début du port, dans la
     # même posture (le décalage des couples, qui change avec la posture, s'y
     # annule) : le poids lu plus bas que ce niveau de plus de

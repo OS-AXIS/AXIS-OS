@@ -511,7 +511,11 @@ def main():
                 print(f"  [✗] prise refusée par l'OS : {r_.reason}")
             else:
                 t0 = sim_t[0]
-                while manip.etat not in (Etat.TENU, Etat.ECHEC) \
+                # Prise finie : tenue, la marge du départ jugée et tenue (port_pret ;
+                # trop lourd là, l'OS le repose sur le plateau, puis ECHEC) : alors
+                # seulement le plateau est retiré.
+                while not (manip.etat is Etat.ECHEC or (manip.etat is Etat.TENU and (
+                        getattr(manip, "port_pret", True) or manip.a_reposer))) \
                         and not (manip.etat is Etat.LIBRE and sim_t[0] - t0 > 1.0) \
                         and sim_t[0] - t0 < PRISE_MAX_S and etat["chute"] is None:
                     pas()

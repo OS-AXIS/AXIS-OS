@@ -586,6 +586,16 @@ class ManipulationService(IService):
         self._ecart_mains: Optional[float] = None
         self.penche = False            # au-delà du seuil d'inclinaison
         self.a_reposer = False         # … et encore après la correction
+        # Port interrompu, plus rien entre les mains (_verifier_mains_vides).
+        self.mains_vides = False
+        self._lectures_vides: deque = deque()
+        # Levage jusqu'au décollement (_monter_encore) : durée du segment en
+        # cours, et levage déjà prolongé (dit une fois au journal).
+        self._duree_levage: Optional[float] = None
+        self._levage_prolonge = False
+        # Au départ du port, la marge jugée sous le seuil : resserrage base
+        # arrêtée, avant le premier pas (sans succès aux plafonds : trop lourd).
+        self._depart_resserrage = False
         self.inclinaison: Optional[float] = None
         self.inclinaison_max = 0.0
         self._corrections_inclinaison = 0
@@ -2479,7 +2489,57 @@ class ManipulationService(IService):
             return
         self._q_de, self._q_vers = dict(self._q), q
         self._c_de, self._c_vers = centre, self._centre_porte
+        self._duree_levage, self._levage_prolonge = r.duree_levage_test_s, False
         self._aller(Etat.LEVAGE)
+
+    def _monter_encore(self) -> Union[bool, str]:
+        """Fin du levage d'essai, avant de confirmer la prise et de peser :
+        le carton a-t-il quitté la table ? Le milieu des mains MESURÉES doit
+        être monté de `decollement_min_m` depuis le serrage (ReglagesPrise :
+        les bras cèdent sous la charge, les patins laissent le carton
+        derrière les mains). Sinon le levage continue, du manque, à la
+        vitesse du levage d'essai, la commande au plus
+        `levage_supplementaire_max_m` au-delà de hauteur_test_m. True : un
+        segment de levage de plus est lancé ; False : décollé (ou mains
+        illisibles, comme avant) ; une raison (str) : il ne décolle pas, à
+        reposer."""
+        r = self.r
+        if self._c_serre is None:
+            return False
+        try:
+            mg, md = self._contacts_bassin()
+        except Exception:                 # noqa: BLE001 — angles illisibles : comme avant
+            return False
+        montee = float((mg[2] + md[2]) / 2.0 - self._c_serre[2])
+        if not math.isfinite(montee) or montee >= r.decollement_min_m:
+            return False
+        commande = float(self._c_vers[2] - self._c_serre[2])
+        manque = r.decollement_min_m - montee
+        plus_haut = r.hauteur_test_m + r.levage_supplementaire_max_m
+        pourquoi = (f"carton pas décollé de la table : mains mesurées montées de "
+                    f"{100 * montee:.1f} cm pour {100 * commande:.1f} commandés (au moins "
+                    f"{100 * r.decollement_min_m:.0f} cm pour le peser décollé)")
+        if commande + manque > plus_haut + 1e-9:
+            return (f"{pourquoi} ; la commande irait au-delà de {100 * plus_haut:.0f} cm : "
+                    f"trop lourd pour ces bras, qui cèdent sous lui")
+        vers = np.array(self._c_vers, dtype=float) + np.array([0.0, 0.0, manque])
+        q = self._q_mains(vers, self._ecart_mains)
+        if q is None:
+            return f"{pourquoi} ; plus haut, hors de portée des bras"
+        if not self._levage_prolonge:
+            self._levage_prolonge = True
+            self.stats["levages_prolonges"] = self.stats.get("levages_prolonges", 0) + 1
+            self._noter(f"levage prolongé : mains mesurées montées de {100 * montee:.1f} cm pour "
+                        f"{100 * commande:.1f} commandés (bras qui cèdent sous la charge) ; on "
+                        f"monte encore, pour peser le carton décollé de la table (au moins "
+                        f"{100 * r.decollement_min_m:.0f} cm mesurés)")
+        self._c_de = np.array(self._c_actuel if self._c_actuel is not None else self._c_vers,
+                              dtype=float)
+        self._c_vers = self._centre_porte = vers
+        self._q_de, self._q_vers = dict(self._q), q
+        self._duree_levage = max(0.2, r.duree_levage_test_s * manque / r.hauteur_test_m)
+        self._t0 = self._horloge()
+        return True
 
     def _peser(self, tau: Dict[str, float]) -> Union[bool, str]:
         """Une lecture de la pesée (ReglagesPrise.lectures_pesee) : la
@@ -2662,7 +2722,8 @@ class ManipulationService(IService):
         if tau is None:
             self._echouer(f"levage interrompu — {raison}")
             return
-        q, fini = self._interp_c(r.duree_levage_test_s)
+        duree = self._duree_levage or r.duree_levage_test_s
+        q, fini = self._interp_c(duree)
         self._ecrire_q(q)
         tourne = self._surveiller_rotation(tau)
         if tourne:
@@ -2670,6 +2731,14 @@ class ManipulationService(IService):
             return
         if not fini:
             return
+        if self._t_attente_serrage is None:
+            # Ni confirmé ni pesé tant que le carton n'a pas quitté la table.
+            monte = self._monter_encore()
+            if isinstance(monte, str):
+                self._reposer(monte)
+                return
+            if monte:
+                return
         if self._t_attente_serrage is not None:
             # Prise confirmée, en haut : on pèse le carton, bras immobiles,
             # sur lectures_pesee lectures depuis la confirmation (_peser,
@@ -2749,8 +2818,7 @@ class ManipulationService(IService):
         else:
             tient = forces is not None and min(forces.values()) >= r.force_min_n
         confirme = self._verifier() and tient
-        if not confirme and self._horloge() - self._t0 - r.duree_levage_test_s \
-                < p.attente_confirmation_s:
+        if not confirme and self._horloge() - self._t0 - duree < p.attente_confirmation_s:
             return
         if confirme:
             self._t_attente_serrage = self._horloge()
@@ -3290,14 +3358,14 @@ class ManipulationService(IService):
         self.marge_courte = (r.frottement_serrage
                              * float(np.mean(list(self._hist_normales)[-n_court:])) / poids
                              if juge else None)
-        if self._t_attente_marge is not None and plein:
+        debut_port = self._t_attente_marge is not None and plein
+        if debut_port and juge:
             # Premier jugement, base et bras immobiles : la base part, ou l'on
-            # resserre d'abord, base arrêtée (plus bas, comme au port).
-            self._t_attente_marge = None
-            if juge:
-                self._noter(f"port : marge de frottement {self.marge_frottement:.2f} jugée base "
-                            f"arrêtée, avant le premier pas (au moins {r.securite_serrage:g} ; "
-                            f"{sur_poids})")
+            # resserre d'abord, base arrêtée (plus bas, comme au port ; l'attente
+            # finit plus bas, une fois le resserrage du départ décidé).
+            self._noter(f"port : marge de frottement {self.marge_frottement:.2f} jugée base "
+                        f"arrêtée, avant le premier pas (au moins {r.securite_serrage:g} ; "
+                        f"{sur_poids})")
         # Hystérésis : la base s'arrête sous securite_serrage ; arrêtée pour la
         # marge, elle ne repart qu'au-dessus de securite_reprise (jamais moins).
         seuil = max(r.securite_reprise, r.securite_serrage) if self._resserrage_marge \
@@ -3365,6 +3433,13 @@ class ManipulationService(IService):
                 f"{1000 * self._ecart_debut:.0f} puis {1000 * ecart:.0f} mm malgré le "
                 f"resserrage")
             return
+        if debut_port:
+            # Resserré avant le premier pas : s'il n'y arrive pas aux plafonds
+            # des bras, le carton ne se porte pas (plus bas, trop lourd). Puis
+            # seulement l'attente finit : lu d'un autre fil (pick() d'une app
+            # du SDK), port_pret n'est jamais vrai entre les deux.
+            self._depart_resserrage = bool(ecartees or faible or force)
+            self._t_attente_marge = None
         if ecartees or faible or force:
             t = self._horloge()
             pourquoi = " ; ".join(
@@ -3407,6 +3482,7 @@ class ManipulationService(IService):
             if r.reprise_aux_plafonds and bloques and ecart <= r.ecart_face_port_m \
                     and not force and not glisse and (par_marge or ecartees and not faible):
                 self._t_resserrage, self._resserrage_marge = None, False
+                self._depart_resserrage = False
                 self._repartir_foulee()
                 self.penche = self.inclinaison is not None \
                     and self.inclinaison > r.inclinaison_max_deg
@@ -3422,6 +3498,23 @@ class ManipulationService(IService):
             if t - self._t_resserrage >= r.duree_resserrage_s and not (ecartees or faible):
                 # Visé pas atteint dans les plafonds, mais la marge suffit.
                 self._resserrage_force = False
+            elif t - self._t_resserrage >= r.duree_resserrage_s and self._depart_resserrage \
+                    and bloques and not (ecartees or force or glisse) and marge is not None \
+                    and marge < r.securite_serrage and self._calibration_en_cours is None:
+                # Avant le premier pas, base arrêtée, en posture de port : les bras
+                # à leurs plafonds n'y tiennent pas le carton avec la marge
+                # (essai GPU du 3 décembre 2026 : 2,02 sur 8,5 N pesés, 1,75 sur
+                # le vrai poids, le carton a glissé au port). Trop lourd pour ces
+                # mains ici : reposé à sa place (repose sûre), jamais porté.
+                # _depart_resserrage reste vrai (port_pret faux jusqu'à la
+                # sortie de TENU ; remis à zéro à la prochaine prise).
+                self.stats["trop_lourd_au_port"] = self.stats.get("trop_lourd_au_port", 0) + 1
+                raison = (f"trop lourd pour ces mains en posture de port : marge de frottement "
+                          f"{marge:.2f} {sur}, bras à leurs plafonds (au moins "
+                          f"{r.securite_serrage:g} pour marcher ; {sur_poids}) ; jamais porté")
+                self._fin_port("refusé, trop lourd")
+                self._reposer(raison)
+                return
             elif t - self._t_resserrage >= r.duree_resserrage_s:
                 self.stats["port_interrompu"] = self.stats.get("port_interrompu", 0) + 1
                 self._port_interrompu = True
@@ -3446,6 +3539,7 @@ class ManipulationService(IService):
             self.penche = True                    # pas avant le délai minimal
         elif self._t_resserrage is not None:
             self._t_resserrage, self._resserrage_marge = None, False
+            self._depart_resserrage = False
             self._repartir_foulee()
             self.penche = self.inclinaison is not None and self.inclinaison > r.inclinaison_max_deg
             self._noter("port : serrage retrouvé" + (
@@ -3580,6 +3674,49 @@ class ManipulationService(IService):
             self._poids_ref = max(self._poids_ref or 0.0, self.charge[0])
         return ""
 
+    def _verifier_mains_vides(self) -> None:
+        """Port interrompu : le carton s'est-il échappé ? Sur
+        duree_mains_vides_s (dès filtre_force × 3 lectures), le poids lu
+        (médiane) sous poids_min_n et le serrage de chaque main (médiane)
+        sous force_min_n : plus rien entre elles. L'état passe en ECHEC
+        (mains_vides), la raison au journal : l'app peut rouvrir les bras et
+        les ramener au repos sans rien lâcher. Sinon, tenu, à reposer, comme
+        avant (essai GPU du 3 décembre 2026 : « bras TENU » jusqu'à la fin,
+        mains vides)."""
+        r = self.r
+        tau, _ = self._efforts()
+        angles = self._angles_mesures()
+        forces = None
+        if tau is not None and angles is not None and self._plan is not None:
+            g = self._gravite_bassin()
+            forces = {c: self._force_main(c, tau, angles, g, depuis_fermeture=False)
+                      for c in self._ROULIS}
+        if forces is None or any(f is None for f in forces.values()):
+            self._lectures_vides.clear()
+            return
+        g = self._gravite_bassin()
+        haut = -g / max(1e-9, float(np.linalg.norm(g)))
+        t = self._horloge()
+        self._lectures_vides.append((t, sum(float(f @ haut) for f in forces.values()),
+                                     {c: float(f @ self._vers_objet(c)) for c, f in forces.items()}))
+        while t - self._lectures_vides[0][0] > r.duree_mains_vides_s + 1e-9:
+            self._lectures_vides.popleft()
+        lus = list(self._lectures_vides)
+        if len(lus) < max(1, r.filtre_force * 3) or t - lus[0][0] < r.duree_mains_vides_s - 1e-9:
+            return
+        poids = float(np.median([v[1] for v in lus]))
+        serrage = {c: float(np.median([v[2][c] for v in lus])) for c in self._ROULIS}
+        if poids >= r.poids_min_n or max(serrage.values()) >= r.force_min_n:
+            return
+        self.mains_vides = True
+        self.stats["mains_vides"] = self.stats.get("mains_vides", 0) + 1
+        # La cause vue d'abord (l'interruption du port) reste dans la raison.
+        self._echouer(f"mains vides : le carton s'est échappé des mains ({poids:.1f} N lus, "
+                      f"serrage G {serrage['left']:.1f} N, D {serrage['right']:.1f} N sur "
+                      f"{r.duree_mains_vides_s:g} s ; au plus {r.poids_min_n:g} et "
+                      f"{r.force_min_n:g}) : rien à reposer, les bras peuvent se rouvrir ; "
+                      f"avant : {self.raison}")
+
     def _surveiller_port(self) -> None:
         """Pendant le transport (TENU) : un objet qui tourne, ou qui ne
         pèse plus sur les mains (il glisse, ou repose ailleurs) : `a_reposer`,
@@ -3588,6 +3725,7 @@ class ManipulationService(IService):
             # Tenu jusqu'à ce qu'on le repose (le contrôle d'inclinaison,
             # objet redevenu droit, ne doit pas relancer la marche).
             self.penche = self.a_reposer = True
+            self._verifier_mains_vides()
             return
         tau, _ = self._efforts()
         tourne = self._surveiller_rotation(tau)
@@ -4722,6 +4860,16 @@ class ManipulationService(IService):
         a fait rouler le carton de 8° entre les mains, port interrompu."""
         return (self.etat is Etat.TENU and self._t_attente_marge is not None
                 and not self._port_interrompu and self.couples_fiables is not False)
+
+    @property
+    def port_pret(self) -> bool:
+        """Tenu et prêt à être porté : TENU, la marge jugée au départ du port
+        (attente_marge) et, si elle était sous le seuil, retrouvée par le
+        resserrage avant le premier pas. Sinon la prise n'est pas finie :
+        resserré aux plafonds sans y arriver, le carton est reposé, « trop
+        lourd » (essai GPU du 3 décembre 2026)."""
+        return self.etat is Etat.TENU and not self.attente_marge \
+            and not self._depart_resserrage and not self._port_interrompu
 
     def _pas_tangage(self) -> None:
         """TENU, tangage en cours : les bras suivent la taille mesurée, l'objet

@@ -397,7 +397,11 @@ def essayer_carton(c: CartonTire, reglages=None, port_s: float = 2.0, bruit: boo
         res.update(issue="refusée", raison=str(lance.reason),
                    portee=pourquoi_hors_de_portee(m, objet, str(lance.reason)))
     else:
-        jusqua(lambda: m.etat in (Etat.TENU, Etat.ECHEC), 40.0)
+        # Prise finie comme pour la façade et le SDK : tenue, la marge du départ
+        # jugée et tenue (port_pret) ou le port déjà interrompu ; sinon échouée
+        # (trop lourd en posture de port : l'OS l'a reposé, puis ECHEC).
+        jusqua(lambda: m.etat is Etat.ECHEC or (m.etat is Etat.TENU and (
+            getattr(m, "port_pret", True) or m.a_reposer)), 40.0)
         redresse = False
         if m.etat is Etat.TENU and tangage:     # redressé, le carton tenu, pour le porter
             red = m.changer_tangage(0.0)
