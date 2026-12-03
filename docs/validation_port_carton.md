@@ -2328,10 +2328,12 @@ les paumes. Le biais bras pliés est réel (+6 à +7 % sur les deux ports où le
 carton est resté immobile), mais aucune décision ne lit ce poids-là en absolu
 avec une calibration valide : la marge du port se juge sur la pesée seule
 (§16.3), la chute de poids depuis le niveau lu dans la même posture ; sans
-calibration, il ne sert qu'au plus prudent des deux. Le corriger demande de
-peser aussi la masse de référence en posture de port et change le contrat de
-la calibration (gains des deux coudes seuls, partagés moitié-moitié,
-`test_calibration_charge`) : à décider, pas fait ici.
+calibration, il ne sert qu'au plus prudent des deux. Le corriger demanderait
+de peser aussi la masse de référence en posture de port, et changerait le
+contrat de la calibration (gains des deux coudes seuls, partagés
+moitié-moitié, `test_calibration_charge`). **Décision (3 décembre 2026, PR
+#47) : pas de calibration en posture de port pour l'instant, le déroulé
+actuel est gardé ; à revoir après le premier dépôt sur GPU.**
 
 ### 19.2 Trop lourd pour ces mains en posture de port
 
