@@ -10,6 +10,32 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### Essai GPU du 3 décembre 2026 : pesée décollée, trop lourd en posture de port, mains vides
+
+Détail dans docs/validation_port_carton.md, §19.
+- Pesée : la prise n'est confirmée et le carton pesé qu'une fois le milieu
+  des mains mesurées monté de `ReglagesPrise.decollement_min_m` (2 cm)
+  depuis le serrage ; sinon le levage continue, la commande au plus
+  `levage_supplementaire_max_m` (4 cm) au-delà de `hauteur_test_m`, puis
+  reposé (« carton pas décollé de la table … trop lourd pour ces bras »,
+  TOO_HEAVY). Avant : pesé bras cédant sous la charge, carton encore en
+  partie sur la table (8,4 à 9,3 N pour 9,81 aux quatre essais GPU). Vaut
+  aussi pour la masse de référence de la calibration de charge.
+- Port : la marge jugée base arrêtée avant le premier pas sous 2, le
+  resserrage aux plafonds des bras sans y arriver : trop lourd pour ces
+  mains en posture de port, reposé à sa place, jamais porté (TOO_HEAVY).
+  `ManipulationService.port_pret` (lecture seule) : tenu, marge du départ
+  jugée et tenue ; la façade de l'app de tri voit la prise EN_COURS
+  jusque-là, `pick()` du SDK ne rend HELD qu'alors (port interrompu au
+  départ, à reposer : HELD comme avant, jamais lâché par un délai).
+- Mains vides au port : port interrompu, poids lu et serrage sous
+  `poids_min_n` et `force_min_n` pendant `duree_mains_vides_s` (0,5 s) :
+  ECHEC, `ManipulationService.mains_vides`, la raison garde la cause vue
+  d'abord. `FacadeServices.mains_vides()` ; l'app de tri rouvre les bras, les
+  ramène au repos (état REPOS), puis s'arrête.
+- Banc T1 : le juge surveille la masse de référence (plus de « FAUX
+  CONTACT » pendant la calibration de charge).
+
 ### Port : la marge de frottement jugée base arrêtée, avant le premier pas
 
 Décision sur la PR #45 ; détail dans docs/validation_port_carton.md, §18.4.

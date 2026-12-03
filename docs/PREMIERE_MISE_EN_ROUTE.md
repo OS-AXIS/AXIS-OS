@@ -92,7 +92,9 @@ L'assistant demande une action impossible à distance, par exemple :
    sans le déclarer dans la carte du site : le gardien y verrait un obstacle
    inexpliqué (essai GPU du 20 novembre 2026, 20 h 27 : le robot ne s'est
    jamais mis en route). Le robot la prend comme un carton (sa prise ordinaire, la même exemption du gardien),
-   la soulève de quelques centimètres, la pèse bras immobiles (5 s), la
+   la soulève de quelques centimètres, jusqu'à ses mains mesurées montées
+   d'au moins 2 cm (décollée de la table, pas seulement soulagée : essai GPU
+   du 3 décembre 2026), la pèse bras immobiles (5 s), la
    repose et desserre ; ni serrée plus, ni portée. Son poids, partagé
    moitié-moitié entre les deux mains, donne le gain du couple estimé de
    chaque coude, gardé dans le **profil du robot** avec sa date. Hors de ses
