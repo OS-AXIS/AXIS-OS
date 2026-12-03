@@ -10,6 +10,31 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### Essai GPU du 3 décembre 2026, 14 h 08 : rotation vue depuis la prise, carton revu avant de fermer, masse de référence de 0,5 kg
+
+Détail dans docs/validation_port_carton.md, §20.
+- Rotation vue par la caméra de tête : jugée depuis la prise.
+  `ManipulationService.rotation_vue` = lecture − `rotation_vue_ref` (médiane
+  des lectures du levage tant que les mains mesurées ne sont pas montées de
+  `ReglagesPrise.montee_reference_vue_m`, 0,5 cm) ; `rotation_vue_brute`,
+  `rotation_vue_ref` en lecture seule et au relevé de fermeture. Seuils
+  inchangés (6° pour la vue, atteint compris, 10° pour les mains). Contrat de
+  `MesuresBras.rotation` : l'angle compté depuis l'axe vertical du torse.
+- Façade de l'app de tri : pré-saisie ajustée par défaut
+  (`ConfigFacade.presaisie_ajustee` vrai, `jeu_presaisie_m` 3,5 cm ;
+  `ManipulationService.presaisir(objet, jeu=)`) ; contrôle avant la prise
+  (`controle_avant_prise`, `images_controle`, `tol_controle_m`,
+  `tol_controle_deg`, `controle_max_s`) : le carton revu à la pose de prise,
+  poussé il n'est pas pris (recul, nouvelle observation). Phase « CONTROLE »,
+  vue comme l'accostage par `navigation()`. `chercher(couleur, bord=)`.
+- Perception : `ajuster_boite(..., bord="avant" | "fond")`, la profondeur
+  comptée depuis le bord du fond quand le dessus n'est vu qu'en partie.
+- Banc T1 : masse de référence de 0,5 kg par défaut (`--masse-reference`) ;
+  rotation vue depuis l'axe du torse, le carton cadré sous la ligne des mains ;
+  cinq colonnes de plus au relevé de prise.
+- Robot simulé : un objet tenu tourne avec le robot (son lacet par rapport à
+  lui gardé depuis la prise).
+
 ### Essai GPU du 3 décembre 2026 : pesée décollée, trop lourd en posture de port, mains vides
 
 Détail dans docs/validation_port_carton.md, §19.
