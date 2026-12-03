@@ -88,10 +88,20 @@ class ConfigFacade:
     # demi-profondeur dans la direction du regard (le cap de prise).
     position_face_avant: bool = True
     # Pré-saisie à la largeur du carton visé (ManipulationService.presaisir(objet)) :
-    # bras ouverts juste assez pour lui, refusée s'il est trop large. Par défaut,
-    # l'ouverture fixe, réglée sur le carton de la scène T1, comme avant ; la
-    # campagne de cartons variés du banc (--cartons-varies) l'active.
-    presaisie_ajustee: bool = False
+    # bras ouverts juste assez pour lui, `jeu_presaisie_m` de chaque côté,
+    # refusée s'il est trop large. Par défaut désormais (avant : l'ouverture
+    # fixe, roulis_presaisie). Essai GPU du 3 décembre 2026, 14 h 08 : l'ouverture
+    # fixe ne laisse que 1,6 cm de chaque côté du carton T1 (24 cm) aux points
+    # de contact ; arrêté à la pose de prise avec le carton à 2,4 cm de son axe
+    # (2,0 au 2e essai ; l'accostage tolère 1,5 cm et 2,3° de cap), le robot l'a
+    # poussé de la main gauche pendant l'insertion : 9,6 cm et 7,2°. Le juge
+    # voyait déjà le carton tourné au placement de 0,9 à 3,6° aux essais
+    # précédents. 3,5 cm : le jeu qui partage la place entre le carton et ses
+    # voisins de la scène T1 (40 cm d'axe à axe, 16 cm entre eux, une main de
+    # ~9 cm d'épaisseur), 1,1 cm de reste de chaque côté au décalage de 2,4 cm.
+    # None : jeu_ouverture_m (5 cm), un carton seul sur sa table.
+    presaisie_ajustee: bool = True
+    jeu_presaisie_m: Optional[float] = 0.035
     # Boîte orientée (perception/boite.py) ajustée aux points 3D de chaque
     # détection, fusionnés image après image pendant l'approche : centre et
     # lacet. Au-delà de `residu_max_m`, ou dessus vu sur moins de
@@ -190,6 +200,22 @@ class ConfigFacade:
     observation_max_s: float = 4.0
     tol_realignement_m: float = 0.03
     realignements_max: int = 2
+    # Contrôle avant la prise (essai GPU du 3 décembre 2026, 14 h 08 : carton
+    # poussé par une main pendant l'insertion, puis mains fermées à l'aveugle
+    # sur sa place d'avant) : arrivé à la pose de prise, robot immobile, la
+    # façade revoit le carton, son dessus en partie (le bord avant sort de
+    # l'image : boîte comptée depuis le bord du fond), sur `images_controle`
+    # images prises après l'arrêt. À plus de `tol_controle_m` ou de
+    # `tol_controle_deg` du carton observé à la pose d'attente : il a bougé,
+    # pas de prise ; le robot recule à la pose d'attente et le revoit en
+    # entier (un réalignement de plus, au plus realignements_max). Pas revu en
+    # `controle_max_s` : pas de prise non plus (nouvel accostage). Sans caméra
+    # de profondeur (robot simulé léger) : pas de contrôle, comme avant.
+    controle_avant_prise: bool = True
+    images_controle: int = 2
+    tol_controle_m: float = 0.02
+    tol_controle_deg: float = 4.0
+    controle_max_s: float = 3.0
     duree_stabilisation_s: float = 0.6
     # Après une prise ratée : temps laissé aux mains pour s'ouvrir en grand
     # avant de reculer (voir reinitialiser_manipulation).
@@ -344,6 +370,7 @@ class FacadeServices:
         # accostage de prise).
         self._obs: Optional[dict] = None
         self._observe: Optional[Colis] = None
+        self._ctl: Optional[dict] = None       # contrôle avant la prise en cours
         self._observation_requise = False
         self._realignements = 0
         self.veut_percevoir = False        # la boucle doit rendre la caméra
@@ -433,12 +460,14 @@ class FacadeServices:
         d = self.cfg.profondeur / 2.0
         return (x + d * math.cos(self.cap_prise), y + d * math.sin(self.cap_prise), z)
 
-    def chercher(self, couleur: str, fusion: bool = True) -> List[Colis]:
+    def chercher(self, couleur: str, fusion: bool = True, bord: str = "avant") -> List[Colis]:
         """Colis de cette couleur vus sur la table, du plus sûr au moins
         sûr. Sont écartées les détections sans position, peu confiantes ou
         hors de la hauteur admise ; deux détections trop proches comptent
         pour un seul colis. fusion=False : boîte ajustée sur cette seule
-        image (l'observation compare les images entre elles).
+        image (l'observation compare les images entre elles). `bord` : le bord
+        du dessus d'où compter la profondeur s'il n'est pas vu en entier
+        (perception.boite.ajuster_boite ; « fond » de tout près).
         self.instant_image : instant de l'image lue (horodatage de la
         caméra ; à défaut, celui de l'appel)."""
         maintenant = self._horloge()
@@ -464,7 +493,7 @@ class FacadeServices:
                 continue
             c = self._centre(p.x, p.y, p.z)
             lacet, mal_vu, vu = 0.0, "", ""
-            b = self._boite(couleur, d, c, fusion)
+            b = self._boite(couleur, d, c, fusion, bord)
             if b is not None:
                 c, lacet, mal_vu, vu = b
             # Les détections arrivent triées par confiance : de deux
@@ -474,7 +503,7 @@ class FacadeServices:
             colis.append(Colis(couleur, c, d.confidence, lacet, mal_vu, vu))
         return colis
 
-    def _boite(self, couleur: str, d, c_face, fusion: bool = True):
+    def _boite(self, couleur: str, d, c_face, fusion: bool = True, bord: str = "avant"):
         """Boîte orientée du carton de la détection `d` : ses points 3D
         (ceux que la perception a gardés, masque compris), fusionnés avec les
         images précédentes du même carton et les points du LiDAR proches,
@@ -489,7 +518,7 @@ class FacadeServices:
             # Cette image seule, sans toucher aux cartons suivis.
             suivi = {"couleur": couleur, "fusion": FusionCarton(), "centre": c_face}
             suivi["fusion"].ajouter(self._horloge(), pts)
-            return self._ajuster(suivi, c_face)
+            return self._ajuster(suivi, c_face, bord)
         suivi = next((s for s in self._suivis if s["couleur"] == couleur and math.dist(
             s["centre"][:2], c_face[:2]) < self.cfg.fusion_reset_m), None)
         if suivi is None:
@@ -498,7 +527,7 @@ class FacadeServices:
         suivi["fusion"].ajouter(self._horloge(), pts)
         return self._ajuster(suivi, c_face)
 
-    def _ajuster(self, suivi: dict, c_face):
+    def _ajuster(self, suivi: dict, c_face, bord: str = "avant"):
         """Boîte orientée ajustée aux nuages de `suivi` et aux points proches
         du LiDAR (voir _boite)."""
         nuage = suivi["fusion"].points()
@@ -518,7 +547,7 @@ class FacadeServices:
         p = self._pose()
         vers = (p.x - c_face[0], p.y - c_face[1], 0.0)
         b = ajuster_boite(nuage, (self.cfg.largeur, self.cfg.profondeur, self.cfg.hauteur),
-                          np.asarray(vers, dtype=float))
+                          np.asarray(vers, dtype=float), bord=bord)
         if b is None:
             return None
         suivi["centre"] = tuple(float(v) for v in b.centre)
@@ -719,7 +748,7 @@ class FacadeServices:
         if ph == "ECHEC":
             return "ECHEC"
         if ph in ("ACCOSTAGE", "PRESAISIE", "INSERTION", "FRANCHISSEMENT",
-                  "STABILISATION", "VISEE", "OBSERVATION", "POSTURE_PRISE"):
+                  "STABILISATION", "VISEE", "OBSERVATION", "POSTURE_PRISE", "CONTROLE"):
             return self._etat_accostage
         if ph == "REDRESSEMENT":
             return "EN_ROUTE"
@@ -843,7 +872,8 @@ class FacadeServices:
                 c = self._colis_vise
                 if self.cfg.presaisie_ajustee and c is not None:
                     r = self.manip.presaisir(Objet(c.position, self.cfg.largeur, self.cfg.profondeur,
-                                                   self.cfg.hauteur, lacet=c.lacet))
+                                                   self.cfg.hauteur, lacet=c.lacet),
+                                             jeu=self.cfg.jeu_presaisie_m)
                 else:
                     r = self.manip.presaisir()
                 if not r.ok:
@@ -864,6 +894,8 @@ class FacadeServices:
                     self.stats["accostages_ratees"] += 1
                     return
                 self._phase, self._t_posture = "POSTURE_PRISE", self._horloge()
+            elif self._phase_avant_stab == "INSERTION":
+                self._arrivee_insertion()
             else:
                 self._phase = self._phase_avant_stab
                 self._accoste = True
@@ -879,7 +911,7 @@ class FacadeServices:
                 self._journal(f"prise : posture atteinte (torse demandé {math.degrees(t):.1f}°"
                               + (f", mesuré {math.degrees(mesure):.1f}°" if mesure is not None else "")
                               + f" ; bassin abaissé de {100 * a:.1f} cm)")
-                self._phase, self._accoste, self._etat_accostage = "INSERTION", True, "ARRIVE"
+                self._arrivee_insertion()
             elif self._horloge() - self._t_posture > self.cfg.delai_accostage_s:
                 self.raison_echec = "posture de prise non atteinte"
                 self._etat_accostage = "ECHEC"
@@ -939,6 +971,10 @@ class FacadeServices:
             self.loco.halt()
             self._observer()
             return
+        if self._phase == "CONTROLE" and self._etat_accostage == "EN_ROUTE":
+            self.loco.halt()
+            self._controler()
+            return
         if self._phase not in ("ACCOSTAGE", "INSERTION", "RECUL") \
                 or self._etat_accostage != "EN_ROUTE":
             return
@@ -983,6 +1019,109 @@ class FacadeServices:
         self._observe = None
         self.veut_percevoir = True
         self.loco.halt()
+
+    def _arrivee_insertion(self) -> None:
+        """Arrivé à la pose de prise, robot immobile : le carton revu avant la
+        prise (ConfigFacade, contrôle avant la prise), ou arrivé, comme avant,
+        sans caméra de profondeur ni carton observé."""
+        self._accoste = True
+        service = getattr(self.percep, "perception", self.percep)
+        if self.cfg.controle_avant_prise and self._observation_requise \
+                and self._observe is not None and hasattr(service, "derniers_points"):
+            self._phase = "CONTROLE"
+            self._ctl = {"debut": self._horloge(), "appel": -math.inf, "image_prec": None, "lues": 0,
+                         "images": [], "rejets": []}
+            self.veut_percevoir = True
+            self.loco.halt()
+            return
+        self._phase, self._etat_accostage = "INSERTION", "ARRIVE"
+
+    def _controler(self) -> None:
+        """Un pas du contrôle avant la prise : une image de plus, neuve et
+        prise après l'arrêt ; le carton revu (dessus vu en partie, compté
+        depuis le bord du fond) comparé à celui de l'observation."""
+        cfg, o, v = self.cfg, self._ctl, self._observe
+        t = self._horloge()
+        if t - o["debut"] > cfg.controle_max_s:
+            self._journal(f"carton {v.couleur} pas revu à la pose de prise en "
+                          f"{cfg.controle_max_s:g} s : {o['lues']} image(s) neuve(s), "
+                          f"{len(o['images'])} retenue(s)"
+                          + (f", images écartées : {self._regrouper(o['rejets'])}" if o["rejets"]
+                             else "")
+                          + " — pas de prise à l'aveugle, nouvel accostage")
+            self.stats["controles_rates"] = self.stats.get("controles_rates", 0) + 1
+            self._ctl, self.veut_percevoir = None, False
+            self._etat_accostage = "ECHEC"
+            self.stats["accostages_ratees"] += 1
+            return
+        if t - o["appel"] < cfg.intervalle_observation_s:
+            return
+        o["appel"] = t
+        vus = self.chercher(v.couleur, fusion=False, bord="fond")
+        t_img = self.instant_image
+        if t_img <= o["debut"] or t_img == o["image_prec"]:
+            return                         # image d'avant l'arrêt, ou déjà lue
+        o["image_prec"] = t_img
+        o["lues"] += 1
+        proches = [c for c in vus if math.dist(c.position[:2], v.position[:2])
+                   < cfg.correction_visee_max_m]
+        if not proches:
+            o["rejets"].append((o["lues"], self._pourquoi_pas_vu(v.couleur, v, vus)))
+            return
+        n = min(proches, key=lambda c: math.dist(c.position[:2], v.position[:2]))
+        if n.mal_vu.startswith("résidu"):
+            # Le dessus n'est vu qu'en partie, par construction : seul le
+            # résidu de l'ajustement écarte l'image, pas sa couverture.
+            o["rejets"].append((o["lues"], f"mal vu : {n.mal_vu}"))
+            return
+        o["images"].append(n)
+        if len(o["images"]) < cfg.images_controle:
+            return
+        images = o["images"]
+        centre = tuple(float(np.mean([c.position[k] for c in images])) for k in range(3))
+        l0 = images[0].lacet
+        lacet = l0 + float(np.mean([self._demi_tour(c.lacet - l0) for c in images]))
+        bouge = math.dist(centre[:2], v.position[:2])
+        tourne = abs(math.degrees(self._demi_tour(lacet - v.lacet)))
+        self._ctl, self.veut_percevoir = None, False
+        self.stats["controles"] = self.stats.get("controles", 0) + 1
+        vu = (f"à {100 * bouge:.1f} cm et {tourne:.1f}° de l'observation ({len(images)} images "
+              f"après l'arrêt, dessus vu en partie)")
+        if bouge <= cfg.tol_controle_m and tourne <= cfg.tol_controle_deg:
+            self._journal(f"carton {v.couleur} revu à la pose de prise, avant de fermer : {vu}")
+            self._phase, self._etat_accostage = "INSERTION", "ARRIVE"
+            return
+        self.stats["cartons_pousses"] = self.stats.get("cartons_pousses", 0) + 1
+        self._journal(f"carton {v.couleur} POUSSÉ pendant l'insertion : revu à la pose de prise "
+                      f"{vu} (au plus {100 * cfg.tol_controle_m:g} cm et "
+                      f"{cfg.tol_controle_deg:g}°) — pas de prise à l'aveugle")
+        if self._realignements >= cfg.realignements_max:
+            self._journal(f"carton {v.couleur} : {self._realignements} réalignement(s) déjà — "
+                          f"nouvel accostage")
+            self._etat_accostage = "ECHEC"
+            self.stats["accostages_ratees"] += 1
+            return
+        obs = Colis(v.couleur, centre, v.confiance, lacet, "", f"revu à la pose de prise : {vu}")
+        cible, raison = self._cible_prise(centre)
+        if cible is None:
+            self._journal(f"carton {v.couleur} revu : {raison}")
+            self._etat_accostage = "ECHEC"
+            self.stats["accostages_ratees"] += 1
+            return
+        # Recul à la pose d'attente devant le carton revu (bras ouverts,
+        # lentement), puis le revoir en entier (observation) avant d'insérer.
+        self._realignements += 1
+        c, s_ = math.cos(self.cap_prise), math.sin(self.cap_prise)
+        ri, _ = self._recul_attente(obs, cible)
+        self._colis_vise, self._insertion, self._observe = obs, cible, None
+        self._cible = Pose2D(cible.x - ri * c, cible.y - ri * s_, self.cap_prise)
+        self._phase, self._vmax = "ACCOSTAGE", cfg.v_insertion
+        self._t_accostage = self._horloge()
+        p = self._pose()
+        self._d0 = math.hypot(self._cible.x - p.x, self._cible.y - p.y)
+        self.stats["realignements"] = self.stats.get("realignements", 0) + 1
+        self._journal(f"carton {v.couleur} : recul à la pose d'attente, nouvelle observation "
+                      f"(réalignement {self._realignements}/{cfg.realignements_max})")
 
     @staticmethod
     def _demi_tour(a: float) -> float:

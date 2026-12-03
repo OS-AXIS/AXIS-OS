@@ -301,7 +301,17 @@ class ReglagesPrise:
     # une image de retard (0,1 s) ne le laissent pas passer
     # rotation_max_deg. Ne sert qu'à arrêter et reposer,
     # jamais à autoriser : un carton vu droit n'efface aucune autre alerte.
+    # Atteint (6° compris), le carton est reposé.
     rotation_vue_max_deg: float = 6.0
+    # La rotation vue se juge depuis la prise (MesuresBras.rotation) : l'angle
+    # lu au levage tant que les mains mesurées ne sont pas montées de
+    # `montee_reference_vue_m` depuis le serrage (l'objet encore posé sur la
+    # table : il ne peut pas tourner entre les paumes) en est la référence.
+    # Essai GPU du 3 décembre 2026, 14 h 08 : carton posé, la vue lisait déjà
+    # +2,5° (bassin du G1 penché d'autant, l'angle pris par rapport à son axe) ;
+    # les mains n'étaient montées que de 0,6 cm quand l'objet a commencé à
+    # bouger (−0,3°), de 1,5 à 2 cm quand il a quitté la table.
+    montee_reference_vue_m: float = 0.005
     part_poids_min: float = 0.4
     # Poids qui chute : jugé sur les filtre_force dernières lectures (0,1 s),
     # pendant duree_perte_s, pour qu'un carton qui glisse ou s'échappe soit vu
@@ -580,9 +590,15 @@ class MesuresBras:
                   plus du tangage, du roulis et du coude : lacet d'épaule,
                   poignets) pour la fermeture et le serrage en cartésien.
                   None : tangage, roulis et coude seulement.
-    rotation    : () -> rotation de l'objet tenu autour de la ligne des mains
-                  (degrés, depuis la prise), vue par la caméra de tête ; None
-                  quand elle ne le voit pas. None : pas de caméra pour cela.
+    rotation    : () -> angle (degrés) du dessus de l'objet tenu autour de la
+                  ligne des mains, compté depuis l'axe vertical du TORSE (le
+                  repère où les mains sont tenues : un objet qui ne glisse
+                  pas entre elles y garde son angle, que le bassin tangue à
+                  la marche ou que le torse se redresse), vu par la caméra de
+                  tête ; None quand elle ne le voit pas. L'OS en retire
+                  l'angle lu à la prise, l'objet encore posé
+                  (ReglagesPrise.montee_reference_vue_m) : il juge la rotation
+                  depuis la prise. None : pas de caméra pour cela.
     contact_main_m : où les mains de CE robot touchent, le long de la main,
                   depuis son repère (voir ReglagesPrise.contact_main_m, la
                   valeur du G1, prise si None).

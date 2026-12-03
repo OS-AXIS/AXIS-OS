@@ -84,8 +84,21 @@ L'assistant demande une action impossible à distance, par exemple :
 5. Premier mouvement guidé, lent, avec une personne à côté et l'arrêt
    d'urgence à portée de main : se lever ou bouger les bras.
 6. **Calibration de charge, une fois par robot** (robot à bras et mains) :
-   une masse de référence connue — un carton lesté en son milieu, de 0,5 à
-   1,2 kg, sa masse écrite dessus — posée par l'opérateur sur un emplacement
+   une masse de référence connue — un carton lesté en son milieu, sa masse
+   écrite dessus : **0,5 kg** pour le G1 (l'OS accepte de 0,5 à 1,2 kg).
+   Pourquoi 0,5 kg : la calibration pèse la masse au serrage de prise, sans
+   serrer plus, et ce serrage (8 N par main visés, frottement prudent 0,8)
+   ne la tient avec la marge 2 que jusqu'à 0,65 kg ; c'est aussi la masse
+   des cartons que ces mains portent (au plus 0,88 kg en posture de port).
+   Essai GPU du 3 décembre 2026, 14 h 08 : la masse de 1 kg, serrée à 7 N par
+   main, n'était tenue qu'avec une marge de 1,15, et les bras cédaient deux
+   fois plus (mains montées de 1,0 cm pour 4 cm commandés, 1,8 cm avec
+   0,5 kg). Contrepartie : plus légère, elle rend les gains plus sensibles
+   aux biais des couples ; une calibration refusée ne change rien (les gains
+   d'avant restent, l'OS le dit et pèse sans les corriger). Sur un autre
+   robot : au plus frottement × serrage de prise / 9,81 (sa marge 2), et pas
+   plus que ce que ses mains portent en posture de port. Elle est posée
+   par l'opérateur sur un emplacement
    libre d'une table que le site connaît déjà (la table de prise : sa carte
    l'explique au gardien de proximité, une personne qui approche reste
    détectée et arrête le robot). Jamais sur un meuble ajouté devant le robot
