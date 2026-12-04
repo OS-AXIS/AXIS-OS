@@ -478,7 +478,11 @@ puis, dans le conteneur :
 `/isaac-sim/python.sh /isaac-sim/axis_os/banc_perception.py DOSSIER`. Par
 détecteur et par seuil : cartons vus, fausses détections, IoU moyen ; au
 seuil de travail, l'erreur de la boîte ajustée avec le masque et avec le
-cadre seul ; puis un verdict.
+cadre seul ; puis un verdict. Sans option, chaque essai garde aussi les
+images de la caméra de tête pendant l'observation (pose d'attente) et le
+contrôle avant de fermer (pose de prise), au plus 12 (1 à 1,5 Mo chacune),
+avec ce que l'OS en fait : `videos/t1_images_prise`, dans le zip de
+`recuperer_t1.sh`.
 
 **Vue du robot** : masque (teinte de la couleur du carton), points retenus,
 bord du plan de la table, boîte ajustée (pleine, avec son résidu), boîte

@@ -10,6 +10,34 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### Essai GPU du 4 décembre 2026 : le carton revu de près sans détecteur, abandon signalé, installateur
+
+Détail dans docs/validation_port_carton.md, §21.
+- Contrôle avant de fermer (app de tri) : à la pose de prise, le carton est
+  revu sans détecteur, d'après les pixels de sa couleur dont le point 3D
+  tombe autour de sa place observée (`ConfigFacade.marge_controle_m`, 12 cm ;
+  `points_controle_min`, 200), la boîte ajustée depuis le bord du fond. Avant,
+  par le détecteur, qui ne voit pas un carton coupé par le bas de l'image :
+  aucun carton revu, aucune prise. Tolérances et décisions inchangées. La
+  façade dit la raison d'un contrôle raté (`raison_navigation`).
+  `chercher(couleur, bord=)` retiré (il ne servait qu'à l'ancien contrôle).
+- `PerceptionService.nuage_image(frame)` : l'image couleur et le point 3D de
+  chacun de ses pixels, sans détecteur ; None si l'image n'est pas en « rgb8 »
+  ou si la profondeur n'a pas sa taille (pas alignée pixel à pixel).
+- `couleur.masque_couleur(image, couleur)` : les pixels d'une couleur de tri,
+  la règle de `couleur_de` sur toute l'image.
+- App de tri : `ConfigTri.controles_rates_max` (2) : pas revu à la pose de
+  prise autant de fois au même endroit, le colis est abandonné et signalé
+  avec la raison.
+- Banc T1 : les images de la caméra de tête pendant l'observation et le
+  contrôle gardées à chaque essai (`videos/t1_images_prise`, dans le zip de
+  `recuperer_t1.sh`) ; `EnregistreurImages(..., vider=)`,
+  `prendre(t, etiquette=)`.
+- Installateur : `HF_HUB_DISABLE_XET=1` et un délai maximal
+  (`DELAI_TELECHARGEMENT_S`) aux pré-téléchargements des modèles ; systemd non
+  rechargé à l'étape 1 ; le GPU vérifié dans le conteneur à la fin (redémarrage
+  du conteneur, sinon échec).
+
 ### Essai GPU du 3 décembre 2026, 14 h 08 : rotation vue depuis la prise, carton revu avant de fermer, masse de référence de 0,5 kg
 
 Détail dans docs/validation_port_carton.md, §20.
