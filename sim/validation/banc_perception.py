@@ -45,14 +45,19 @@ class EnregistreurImages:
     cartons de la table de prise : [(couleur, centre xyz, lacet, demi-tailles)]."""
 
     def __init__(self, dossier: str, cam, dep, pose_optique: Callable, verite: Callable,
-                 periode_s: float = 1.0, max_images: int = 400):
+                 periode_s: float = 1.0, max_images: int = 400, vider: bool = False):
+        """`vider` : les images d'un essai précédent effacées du dossier."""
         self.dossier = Path(dossier)
         self.dossier.mkdir(parents=True, exist_ok=True)
+        if vider:
+            for f in self.dossier.glob("image_*.npz"):
+                f.unlink()
         self._cam, self._dep, self._pose, self._verite = cam, dep, pose_optique, verite
         self.periode_s, self.max_images = periode_s, max_images
         self.images, self._t = 0, None
 
-    def prendre(self, t: float) -> bool:
+    def prendre(self, t: float, etiquette: str = "") -> bool:
+        """`etiquette` : ce que l'OS en fait (phase, carton observé), gardé avec l'image."""
         if self.images >= self.max_images or (self._t is not None
                                               and t - self._t < self.periode_s):
             return False
@@ -65,7 +70,7 @@ class EnregistreurImages:
         np.savez_compressed(
             self.dossier / f"image_{self.images:04d}.npz", rgb=rgb,
             profondeur=np.asarray(d, dtype=np.float32), k=np.array([k.fx, k.fy, k.cx, k.cy]),
-            rot=pose[0], trans=pose[1], t=t,
+            rot=pose[0], trans=pose[1], t=t, etiquette=np.array(etiquette),
             couleurs=np.array([c[0] for c in cartons], dtype=str),
             centres=np.array([c[1] for c in cartons], dtype=float).reshape(-1, 3),
             lacets=np.array([c[2] for c in cartons], dtype=float),

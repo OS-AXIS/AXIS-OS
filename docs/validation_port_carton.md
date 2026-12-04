@@ -2558,3 +2558,128 @@ détecte.
 Ne change pas : JointSafetyGuard, GardienProximite, VLAService, les
 plafonds de couple, le facteur 2, μ 0,8, les hystérésis, la marge jugée base
 arrêtée, la détection de rotation (6° et 10°), le poids qui chute.
+
+## 21. Essai T1 du 4 décembre 2026 : le contrôle avant de fermer ne revoyait aucun carton
+
+Essai GPU de main après la PR #48 (zip `t1_20261204_1723`, le même que
+`1724`), T1 avec `--masse-carton 0.5`, arrêté depuis la page de suivi à
+148 s, aucune prise. Quatre accostages (la masse de référence verte, les
+cartons rouges de x = 3,60 et 4,40, le bleu de x = 4,00), quatre contrôles
+avant de fermer (§20.2) ratés : 25 à 30 images neuves en 3 s, chacune
+« détection 0.11–0.15 (3 % de l'image) écartée : 0.73 × 0.75 m (masque et
+profondeur), trop grand pour un carton (au plus 0.47 × 0.30) », puis « pas de
+prise à l'aveugle, nouvel accostage » ; calibration de charge non faite. Les
+mêmes cartons revus à la pose d'attente, à 0,1 à 0,6 cm près.
+
+### 21.1 Ce que voyait la caméra de tête à la pose de prise
+
+Mesuré sur la vue robot de l'essai (image à 33 s, pendant le contrôle de la
+masse) et sur la caméra de tête du banc rendue à la même pose (bassin à
+0,748 m, penché de 2,6°, à 0,417 m du carton) :
+- le cadre écarté entoure la TABLE C, au fond de l'allée, à 4,8 m : sur la
+  vue robot de x = 256 à 372, y = 158 à 242 (640 × 480) ; rendu, de x = 262 à
+  378, y = 157 à 252 (centres à 8 pixels) ; 3 à 4 % de l'image ; sa taille
+  mesurée, 0,90 × 0,77 m rendue (0,73 × 0,75 à l'essai) : une vraie table,
+  que le filtre anti-fantôme (#45) écarte, à raison ;
+- le carton visé, lui, n'a de cadre dans aucune image : de la pose de prise,
+  il n'est plus qu'un dessus (17 à 20 % de l'image, à 0,31 m) coupé par le
+  bas de l'image, sans arête ni face avant ; le détecteur (OWLv2) le voit en
+  entier de la pose d'attente (« 8 coins, marge 6 % »), dans aucune des 108
+  images de la pose de prise. Le contrôle de #48 le cherchait par le
+  détecteur : il ne pouvait que conclure « pas revu ».
+L'hypothèse d'un masque qui déborde sur la table, de près, n'est pas ce qui
+s'est passé : le carton n'ayant pas de détection, il n'avait pas de masque ;
+les 0,73 × 0,75 m sont ceux de la table C. Le calcul « bord = fond » de #48 est
+juste : de la pose de prise, le dessus est vu sur 12 cm de ses 20 ; compté
+depuis le bord du fond, le centre tombe à 0,2 cm ; depuis la coupure de
+l'image, il tomberait à 8,1 cm.
+
+### 21.2 Revu de près, sans détecteur
+
+À la pose de prise, la façade ne demande plus rien au détecteur. La
+perception rend l'image et le point 3D de chaque pixel
+(`PerceptionService.nuage_image`) ; la façade garde les pixels de la couleur
+du carton (`couleur.masque_couleur`, la règle de `couleur_de`) dont le point
+tombe autour de sa place observée : `marge_controle_m` (12 cm) de chaque
+côté, moins que les 16 cm jusqu'au carton voisin, plus que les 9,6 cm du
+carton poussé de 14 h 08, de 1 cm au-dessus de la table à 3 cm au-dessus de
+son dessus ; au moins `points_controle_min` (200). La boîte est ajustée à ces
+points depuis le bord du fond. Tolérances et décisions inchangées (2 cm et
+4° ; poussé : pas de prise, recul ; pas revu en 3 s : pas de prise à
+l'aveugle).
+
+Mesuré (banc de `test_vue_pose_de_prise` : la vraie chaîne de perception,
+PerceptionService, masque, PerceptionCouleur et la façade, sur la caméra de
+tête rendue dans la scène T1, sol, tables, table C et étagères compris, le
+détecteur tel que l'essai l'a montré) :
+- la masse en place, revue à 0,2 cm et 0,0° (dessus vu sur 23 × 12 cm,
+  52 951 points verts) ; un carton rouge entre deux rouges, masques
+  débordant de 8 pixels : 0,2 cm ; poussée comme à 14 h 08 : vue à 9,5 cm et
+  7,2° ; retirée : pas revue (« 0 point(s) vert à sa place »), pas de prise ;
+- sans la correction (le contrôle de la façade avec la lecture d'avant, par
+  le détecteur) : « carton vert pas revu à la pose de prise en 3 s : 30
+  image(s) neuve(s), 0 retenue(s), images écartées : n°1–30 : détection
+  0.13 (4 % de l'image) écartée : 0.90 × 0.77 m (masque et profondeur), trop
+  grand pour un carton » : l'échec du 4/12.
+Le filtre anti-fantôme ne change pas : il écarte toujours la table C, et,
+`test_fantome_de_loin` inchangé, le cadre plein image, la vraie table de
+0,85 m, le plateau, l'objet trop petit ; le cube vu de loin reste gardé.
+
+Réserve, pour le vrai G1 : sa caméra de tête (RealSense) ne mesure la
+profondeur qu'à partir de 0,2 à 0,3 m environ, et le dessus vu de la pose de
+prise est à 0,2 à 0,35 m ; Isaac Sim la coupe à 1 cm. À vérifier sur le robot.
+Comme pour `find()`, la profondeur doit être alignée sur l'image couleur,
+pixel à pixel : d'une autre taille, ou l'image pas en « rgb8 », `nuage_image`
+ne rend rien, et le carton n'est pas revu (pas de prise).
+
+### 21.3 Pas revu à la pose de prise, au même endroit : abandon signalé
+
+La façade dit désormais la raison du contrôle raté (`raison_navigation`).
+L'app (`ConfigTri.controles_rates_max`, 2) : un carton revu immobile à la
+pose d'attente, pas revu à la pose de prise deux fois au même endroit, est
+abandonné et signalé avec la raison (« colis rouge SIGNALÉ et laissé en
+place : contrôle avant de fermer : 2 fois au même endroit, carton rouge pas
+revu à la pose de prise en 3 s : … ») ; la première fois, nouvel accostage. Avant : compté comme un accostage raté quelconque (abandon au 3e,
+« en échec (ECHEC) ») ; le 4/12, en 148 s, chaque carton essayé une fois,
+puis le suivant, sans fin.
+
+### 21.4 Le rejeu complet, par l'observation de la pose de prise
+
+`test_rejeu_0412_complet` : le robot simulé dans la scène T1, la vraie chaîne
+de perception sur la caméra de tête rendue (demi-résolution), comme au banc
+le bruit des couples (graine 3) et la calibration des couples du démarrage :
+1. calibration de charge : la masse revue à la pose de prise avant de fermer
+   (0,7 cm, 0,0°, dessus vu sur 24 × 16 cm, 20 602 points), levée, pesée,
+   gains des coudes 0,900 et 1,099, reposée ;
+2. retour au poste de prise ; le carton rouge (x = 3,60, le premier essayé
+   le 4/12) vu de là, revu à la pose de prise (0,3 cm, 1,4°), pris, pesé
+   4,59 N pour 4,91, marge 3,49 jugée base arrêtée ;
+3. porté jusqu'au poste A ; 4. posé sur son plateau, jamais tombé.
+Vu en chemin : le robot simulé arrive au poste de prise avec 5,7° de cap ;
+le carton de x = 4,40 y touche alors le bord droit de l'image, et le
+détecteur ne le voit pas (l'app prend un carton vu en entier).
+
+### 21.5 Banc et installateur
+
+- Banc T1 : à chaque essai, les images de la caméra de tête pendant
+  l'observation (pose d'attente) et le contrôle (pose de prise) : couleur,
+  profondeur, pose, vérité et ce que l'OS en fait, au plus une par seconde
+  simulée et 12 par essai (1 à 1,5 Mo chacune : 2 à 4 par carton, assez
+  pour les premiers contrôles), dans `videos/t1_images_prise` ;
+  `recuperer_t1.sh` les met dans le zip (`t1_images_prise_AAAAMMJJ_HHMM/`).
+- Installateur : `HF_HUB_DISABLE_XET=1` passé aux trois pré-téléchargements
+  (OWL-ViT figé deux fois plus de 15 min le 4/12, 29 s avec), chacun au plus
+  `DELAI_TELECHARGEMENT_S` (600 s) compté dans le conteneur, puis un échec
+  clair ; à l'étape 1, `systemctl disable --now --no-reload` (sans recharger
+  systemd : relancé le 4/12 conteneur lancé, celui-ci avait perdu le GPU,
+  « Failed to initialize NVML: Unknown Error ») ; à la fin, nvidia-smi et
+  PyTorch DANS le conteneur, un redémarrage du conteneur s'il ne voit pas le
+  GPU, un échec net s'il ne le voit toujours pas. `test_installateur_gpu`
+  exécute ces fonctions de l'installateur avec un faux `sudo` (téléchargé,
+  délai dépassé, autre erreur ; GPU vu, retrouvé au redémarrage, perdu).
+
+Ne change pas : JointSafetyGuard, GardienProximite, VLAService, les
+plafonds de couple, le facteur 2, μ 0,8, la marge jugée base arrêtée, la
+détection de rotation (6° et 10°), la vérification « pas de prise à
+l'aveugle » (mêmes tolérances, même délai), le poids qui chute, le filtre
+anti-fantôme.

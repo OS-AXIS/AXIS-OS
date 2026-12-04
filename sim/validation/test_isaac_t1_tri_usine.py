@@ -978,6 +978,14 @@ def main():
                        (sd.LARGEUR_CARTON / 2, sd.PROFONDEUR_CARTON / 2, sd.HAUTEUR_CARTON / 2))
     enregistreur = (EnregistreurImages(args.images_perception, cam, dep, pose_optique_os,
                                        cartons_prise) if args.images_perception else None)
+    # Images de la caméra de tête à la pose d'attente (observation) et à la
+    # pose de prise (contrôle avant de fermer), gardées à chaque essai (essai
+    # GPU du 4 décembre 2026 : le contrôle n'a revu aucun carton, et aucune
+    # image de profondeur n'était gardée pour le rejouer) : au plus une par
+    # seconde simulée et 12 par essai, avec ce que l'OS en fait ;
+    # videos/t1_images_prise, emportées par recuperer_t1.sh.
+    images_prise = EnregistreurImages(str(VIDEOS / "t1_images_prise"), cam, dep, pose_optique_os,
+                                      cartons_prise, periode_s=1.0, max_images=12, vider=True)
     percep_couleur = PerceptionCouleur(perception, cam, sd.COULEURS,
                                        requetes=("a box", "a cardboard box"),
                                        dims=(sd.LARGEUR_CARTON, sd.PROFONDEUR_CARTON,
@@ -1765,6 +1773,12 @@ def main():
                 # Avant de déplacer la caméra : l'image du dernier rendu et la
                 # pose qui l'a produite, celles que la perception vient de lire.
                 enregistreur.prendre(sim_t[0])
+            if percevoir and facade._phase in ("OBSERVATION", "CONTROLE"):
+                vise_ = facade._observe or facade._colis_vise
+                images_prise.prendre(sim_t[0], etiquette=f"{facade._phase} " + (
+                    "" if vise_ is None else
+                    f"{vise_.couleur} vu en ({vise_.position[0]:.3f}, {vise_.position[1]:.3f}, "
+                    f"{vise_.position[2]:.3f}), lacet {math.degrees(vise_.lacet):+.1f}°"))
             p_, q_ = robot.get_world_pose()
             R = quat_wxyz_to_matrix(q_)
             p_w = np.asarray(p_, dtype=float)

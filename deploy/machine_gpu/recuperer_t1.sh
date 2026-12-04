@@ -35,6 +35,11 @@ if sudo docker exec "$CONTENEUR" test -f /isaac-sim/videos/t1.fini; then
   # réelle, faces, couples des bras) : t1_prise_AAAAMMJJ_HHMM.csv.
   sudo docker cp "$CONTENEUR:/isaac-sim/videos/t1_prise.csv" "$HOME/videos/t1_prise_$H.csv" \
     2>/dev/null && echo "Relevé des prises : $HOME/videos/t1_prise_$H.csv"
+  # Images de la caméra de tête à la pose d'attente et à la pose de prise
+  # (couleur, profondeur, pose, vérité, ce que l'OS en fait ; .npz, au plus
+  # 12) : t1_images_prise_AAAAMMJJ_HHMM/, à rejouer hors ligne.
+  sudo docker cp "$CONTENEUR:/isaac-sim/videos/t1_images_prise" "$HOME/videos/t1_images_prise_$H" \
+    2>/dev/null && echo "Images de la pose de prise : $HOME/videos/t1_images_prise_$H"
   echo "--- bilan ---"
   sed -n '/RÉSULTATS T1/,/Résultats :/p' "$HOME/videos/t1_$H.log" 2>/dev/null
   # Version réduite, prête à télécharger : 540 lignes, quelques Mo (sans
@@ -61,6 +66,7 @@ if sudo docker exec "$CONTENEUR" test -f /isaac-sim/videos/t1.fini; then
         $( [ -f "$VUE" ] && basename "$VUE" ) \
         $( [ -f "$DIAG" ] && basename "$DIAG" ) \
         $( [ -f "t1_prise_$H.csv" ] && echo "t1_prise_$H.csv" ) \
+        $( [ -d "t1_images_prise_$H" ] && echo "t1_images_prise_$H" ) \
         $( [ -f eval_vla.json ] && echo eval_vla.json ) ) \
       && echo "À télécharger : $HOME/videos/t1_$H.zip ($(du -h "$HOME/videos/t1_$H.zip" | cut -f1))"
   fi

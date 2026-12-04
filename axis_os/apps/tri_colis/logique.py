@@ -81,6 +81,13 @@ class ConfigTri:
     # mains n'ont pas serré. Constaté sur GPU (essai T1, novembre 2026) :
     # « hors de portée (objet à 0.41 m) », et prise abandonnée.
     rapprochements_max: int = 2
+    # Contrôle avant de fermer (facade.FacadeServices) : le carton, revu
+    # immobile à la pose d'attente, pas revu à la pose de prise, donc pas de
+    # prise à l'aveugle. Au même endroit `controles_rates_max` fois,
+    # le colis est abandonné et signalé avec la raison, au lieu de le
+    # reprendre sans fin (essai GPU du 4 décembre 2026 : quatre accostages,
+    # quatre contrôles ratés, aucun carton signalé).
+    controles_rates_max: int = 2
     # Durées maximales d'un trajet ou d'un accostage, puis d'une prise ou
     # d'une dépose ; pause entre deux recherches qui n'ont rien trouvé.
     delai_nav_s: float = 90.0
@@ -196,6 +203,7 @@ class TriColis:
         # Positions des accostages ratés, pour compter les échecs au même
         # endroit.
         self._echecs_accostage: List[Tuple[float, float, float]] = []
+        self._controles_rates: List[Tuple[float, float, float]] = []
         self._inactif_depuis: Optional[float] = None   # rien à trier depuis
         self._bloque_s = 0.0            # durée de l'arrêt de sécurité en cours
         self._blocage_signale = False
@@ -404,6 +412,11 @@ class TriColis:
             self._aller("PRENDRE")
         elif etat == "ECHEC" or self._temps_etat > self.cfg.delai_nav_s:
             self._signaler_attente(etat, "accostage")
+            raison = getattr(self.robot, "raison_navigation", lambda: "")() if etat == "ECHEC" \
+                else ""
+            if "pas revu à la pose de prise" in raison:
+                self._controle_rate(raison)
+                return
             self._accostage_rate(f"en échec ({etat})")
 
     def _signaler_attente(self, etat: str, quoi: str) -> None:
@@ -432,6 +445,23 @@ class TriColis:
             self._log(f"accostage {raison} — retour au poste de prise")
             self.colis = None
             self._aller("REVENIR")
+
+    def _controle_rate(self, raison: str) -> None:
+        """Le carton pas revu à la pose de prise (voir ConfigTri,
+        controles_rates_max) : abandonné et signalé au même endroit
+        `controles_rates_max` fois ; sinon, comme tout accostage raté."""
+        pos = self.colis.position
+        self._controles_rates.append(pos)
+        n = sum(1 for p in self._controles_rates if math.dist(p, pos) < self.cfg.rayon_ignore_m)
+        if n < self.cfg.controles_rates_max:
+            self._accostage_rate(f"en échec : {raison}")
+            return
+        self._controles_rates = [p for p in self._controles_rates
+                                 if math.dist(p, pos) >= self.cfg.rayon_ignore_m]
+        self._echecs_accostage = [p for p in self._echecs_accostage
+                                  if math.dist(p, pos) >= self.cfg.rayon_ignore_m]
+        self.bilan.echecs_navigation += 1
+        self._abandonner_colis(f"contrôle avant de fermer : {n} fois au même endroit, {raison}")
 
     def _etat_prendre(self) -> None:
         if self._entree:

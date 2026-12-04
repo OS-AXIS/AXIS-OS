@@ -46,8 +46,13 @@ etape "1/9 GPU et pilote"
 # à jour la bibliothèque du pilote NVIDIA mais pas son module dans le noyau
 # (« Driver/library version mismatch ») ; plus aucun GPU n'était visible, ni
 # sur la machine ni dans le conteneur, jusqu'au redémarrage.
-sudo systemctl disable --now unattended-upgrades apt-daily.timer apt-daily-upgrade.timer \
-  >/dev/null 2>&1 || true
+# --no-reload : sans recharger systemd. Constaté le 4 décembre 2026, installateur
+# relancé alors que le conteneur tournait : le conteneur avait perdu le GPU
+# (« Failed to initialize NVML: Unknown Error », PyTorch GPU : False) ; un
+# rechargement de systemd retire à un conteneur déjà lancé ses droits sur les
+# périphériques du GPU. Vérifié de toute façon à la fin (GPU du conteneur).
+sudo systemctl disable --now --no-reload unattended-upgrades apt-daily.timer \
+  apt-daily-upgrade.timer >/dev/null 2>&1 || true
 # Une mise à jour déjà en cours garde le verrou d'apt, le gestionnaire de
 # paquets d'Ubuntu (constaté sur une machine neuve : « Could not get lock …
 # held by unattended-upgr »). On attend qu'elle finisse plutôt que de
@@ -290,8 +295,31 @@ print('Versions : onnxruntime', onnxruntime.__version__, '- transformers', trans
 # axis_os/services/perception/owlvit_detector.py ; même valeur, vérifiée par
 # test/test_deploiement.py). Sans révision fixée, on téléchargeait la version
 # du jour, que le détecteur refuse désormais.
+#
+# Les trois pré-téléchargements : HF_HUB_DISABLE_XET=1 (le transfert « Xet » de
+# Hugging Face coupé, l'ancien téléchargement par HTTP gardé) et au plus
+# DELAI_TELECHARGEMENT_S secondes chacun, compté DANS le conteneur (timeout, qui
+# y arrête aussi Python). Constaté le 4 décembre 2026 : OWL-ViT figé deux fois
+# plus de 15 min, réseau en état ; avec HF_HUB_DISABLE_XET=1, téléchargé en 29 s.
+DELAI_TELECHARGEMENT_S="${DELAI_TELECHARGEMENT_S:-600}"
+pretelecharger() {   # nom, code Python
+  local rc=0
+  sudo docker exec -e HF_HUB_DISABLE_XET=1 "$CONTENEUR" \
+    timeout --kill-after=30 "$DELAI_TELECHARGEMENT_S" /isaac-sim/python.sh -c "$2" || rc=$?
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+    echo "ÉCHEC : $1 pas téléchargé en $DELAI_TELECHARGEMENT_S s (téléchargement figé)."
+    echo "  Relance l'installateur : il reprend où il en était, ce qui est déjà"
+    echo "  téléchargé est gardé. Si cela se répète, vérifie le réseau de la machine"
+    echo "  (curl -sI https://huggingface.co | head -1) ; pour attendre plus longtemps :"
+    echo "  DELAI_TELECHARGEMENT_S=1800 bash installer.sh"
+    exit 1
+  elif [ "$rc" -ne 0 ]; then
+    echo "ÉCHEC : $1 pas téléchargé (code $rc, voir ci-dessus)."
+    exit 1
+  fi
+}
 OWLVIT_REVISION="85fa9bec488a03a73b7f29206b1550551d0a7556"
-dans /isaac-sim/python.sh -c "from transformers import OwlViTProcessor, OwlViTForObjectDetection as M; \
+pretelecharger OWL-ViT "from transformers import OwlViTProcessor, OwlViTForObjectDetection as M; \
 r = '$OWLVIT_REVISION'; OwlViTProcessor.from_pretrained('google/owlvit-base-patch32', revision=r); \
 M.from_pretrained('google/owlvit-base-patch32', revision=r, use_safetensors=True); print('OWL-ViT prêt (révision', r, ')')"
 # Perception du carton, mêmes règles : OWLv2 (Google, Apache-2.0), le
@@ -303,16 +331,40 @@ M.from_pretrained('google/owlvit-base-patch32', revision=r, use_safetensors=True
 # OWLV2_REVISION et SAM2_REVISION du code, vérifiées par test_deploiement.py.
 OWLV2_REVISION="cfd3195ba4ea9592eec887ded089f4c08eff231d"
 SAM2_REVISION="de431c4043854a71d8101e17995dfe596bf101a5"
-dans /isaac-sim/python.sh -c "from transformers import Owlv2Processor, Owlv2ForObjectDetection as M; \
+pretelecharger OWLv2 "from transformers import Owlv2Processor, Owlv2ForObjectDetection as M; \
 r = '$OWLV2_REVISION'; Owlv2Processor.from_pretrained('google/owlv2-base-patch16-ensemble', revision=r); \
 M.from_pretrained('google/owlv2-base-patch16-ensemble', revision=r, use_safetensors=True); print('OWLv2 prêt (révision', r, ')')"
-dans /isaac-sim/python.sh -c "from transformers import Sam2Processor, Sam2Model as M; \
+pretelecharger "SAM 2.1" "from transformers import Sam2Processor, Sam2Model as M; \
 r = '$SAM2_REVISION'; Sam2Processor.from_pretrained('facebook/sam2.1-hiera-tiny', revision=r); \
 M.from_pretrained('facebook/sam2.1-hiera-tiny', revision=r, use_safetensors=True); print('SAM 2.1 prêt (révision', r, ')')"
 
 etape "9/9 Code AXIS-OS dans le conteneur"
 # On passe par le même script que pour les mises à jour ultérieures du code.
 bash "$DEPOT/deploy/machine_gpu/copier_code.sh"
+
+etape "Vérification : le GPU dans le conteneur"
+# nvidia-smi et PyTorch DANS le conteneur (essai GPU du 4 décembre 2026 :
+# l'installateur relancé, le conteneur, qui tournait, avait perdu le GPU,
+# « Failed to initialize NVML: Unknown Error », PyTorch GPU : False). En échec,
+# le conteneur est redémarré (il retrouve ses droits sur le GPU ; ses fichiers
+# restent) et l'on revérifie ; sinon, échec net.
+gpu_du_conteneur() {
+  dans nvidia-smi -L >/dev/null 2>&1 \
+    && dans /isaac-sim/python.sh -c "import sys, torch; sys.exit(0 if torch.cuda.is_available() else 1)" \
+       >/dev/null 2>&1
+}
+if ! gpu_du_conteneur; then
+  echo "  le conteneur ne voit plus le GPU — redémarrage du conteneur…"
+  sudo docker restart "$CONTENEUR" >/dev/null
+  sleep 10
+  if ! gpu_du_conteneur; then
+    echo "ÉCHEC : le conteneur ne voit toujours pas le GPU après redémarrage"
+    echo "  ($(dans nvidia-smi -L 2>&1 | head -1)). Redémarre la machine depuis la page"
+    echo "  Vast.ai (Reboot), puis relance ce script."
+    exit 1
+  fi
+fi
+echo "GPU du conteneur : $(dans nvidia-smi -L | head -1) ; PyTorch le voit."
 
 echo
 echo "Installation terminée. Premier essai :"
