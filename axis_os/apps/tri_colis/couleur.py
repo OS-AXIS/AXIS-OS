@@ -72,6 +72,25 @@ def couleur_de(rgb: Tuple[float, float, float],
     return None
 
 
+def masque_couleur(rgb: np.ndarray, couleur: str) -> np.ndarray:
+    """Pixels (H × W, booléens) de la couleur de tri `couleur`, d'une image
+    H × W × 3 (octets rouge, vert, bleu) : la règle de couleur_de, pour toute
+    l'image d'un coup."""
+    x = np.asarray(rgb, dtype=float) / 255.0
+    mx, mn = x.max(axis=-1), x.min(axis=-1)
+    d = mx - mn
+    with np.errstate(divide="ignore", invalid="ignore"):
+        s = np.where(mx > 0, d / mx, 0.0)
+        r, g, b = (np.where(d > 0, (mx - x[..., i]) / d, 0.0) for i in range(3))
+    # La teinte de colorsys.rgb_to_hsv, en degrés.
+    h = np.where(x[..., 0] == mx, b - g, np.where(x[..., 1] == mx, 2.0 + r - b, 4.0 + g - r))
+    h = np.where(d > 0, (h / 6.0) % 1.0, 0.0) * 360.0
+    dans = np.zeros(mx.shape, dtype=bool)
+    for a, b_ in TEINTES.get(couleur, ()):
+        dans |= (h >= a) & (h < b_)
+    return dans & (s >= SATURATION_MIN) & (mx >= LUMINOSITE_MIN)
+
+
 def couleur_boite(data: bytes, largeur: int, hauteur: int,
                   bbox: Sequence[int], couleurs: Iterable[str] = TEINTES,
                   part_centrale: float = 0.85, part_coloree_min: float = 0.08,

@@ -515,6 +515,38 @@ class PerceptionService(IService):
             uv = np.stack([k.fx * p[:, 0] / prof + k.cx, k.fy * p[:, 1] / prof + k.cy], axis=1)
         return uv, prof, self.taille_image
 
+    def nuage_image(self, frame: str = FRAME_WORLD):
+        """L'image couleur courante et le point 3D de chacun de ses pixels,
+        d'après la profondeur, sans détecteur : (image H × W × 3 en octets,
+        points H × W × 3 dans le repère `frame` (NaN sans profondeur), position
+        de la caméra, instant de l'image en ns), ou None (service arrêté, pas
+        de caméra de profondeur, de paramètres de caméra ou d'arbre de repères,
+        pas d'image, image pas en "rgb8" ou profondeur d'une autre taille : les
+        deux images doivent être alignées pixel à pixel, comme pour find())."""
+        import numpy as np
+        if not self._started or self._depth_camera is None or self._tree is None:
+            return None
+        image = self._camera.capture()
+        k = self._camera.get_intrinsics()
+        depth = getattr(self._depth_camera, "capture_depth", lambda: None)()
+        if image is None or k is None or depth is None or image.encoding != "rgb8" \
+                or np.shape(depth)[:2] != (image.height, image.width):
+            return None
+        tf, _ = self._tree.lookup(frame, FRAME_CAMERA_OPTICAL)
+        if tf is None:
+            return None
+        self.derniere_image_ns = image.timestamp_ns
+        self.taille_image = (image.width, image.height)
+        rot, t = self._pose_camera(tf)
+        d = np.asarray(depth, dtype=float)
+        h, w = d.shape[:2]
+        v, u = np.mgrid[0:h, 0:w]
+        with np.errstate(invalid="ignore"):
+            d = np.where(np.isfinite(d) & (d > 0), d, np.nan)
+        p = np.stack([(u - k.cx) / k.fx * d, (v - k.cy) / k.fy * d, d], axis=-1) @ rot.T + t
+        rgb = np.frombuffer(image.data, dtype=np.uint8).reshape(image.height, image.width, 3)
+        return rgb, p, t, image.timestamp_ns
+
     @staticmethod
     def _pose_camera(tf):
         """(rotation 3 × 3, translation) de la pose `tf` (repère optique ->
