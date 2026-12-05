@@ -320,6 +320,40 @@ class ReglagesPrise:
     arret_reverification_s: float = 0.6
     duree_reverification_s: float = 1.5
     croissance_rotation_deg: float = 1.0
+    # Redressement au port, bien avant le seuil (essai GPU du 5 décembre 2026,
+    # 10 h 40 : contacts presque ponctuels, le carton entre au port penché de
+    # -3,8° par le levage, puis la marche le fait glisser vers l'avant entre
+    # les paumes, +0,31°/s puis par à-coups, jusqu'à +6,2° ; à l'arrêt, le
+    # frottement le garde là : rotation confirmée, port interrompu à 3,7 m de
+    # toute table : test_port_1205). Vu
+    # tourné de `rotation_redressement_deg` (médiane de ses lectures sur
+    # `fenetre_redressement_s`, depuis le torse ET depuis la verticale, dans
+    # le même sens), la base s'arrête ; à l'arrêt (mêmes délais que la
+    # revérification), la rotation relue ; à `redressee_deg` près (ou les
+    # deux lectures en sens contraire), rien : la marche le balançait ; sous
+    # rotation_vue_max_deg, les deux mains tournent ensemble autour de leur
+    # ligne du milieu des deux lectures, dans l'autre sens (le carton, que le
+    # frottement y retient, avec elles), à `vitesse_redressement_deg_s` au
+    # plus, départ et arrêt en douceur ;
+    # `attente_redressement_s` plus tard, relu : à `redressee_deg` près, il est
+    # redressé ; sinon, plus de redressement pendant ce port. Dans les deux
+    # cas, le port reprend, sa marge rejugée base arrêtée. Les paumes jamais à
+    # plus de `redressement_max_deg` de leur pose du début du port (somme
+    # signée des redressements : la marche le fait glisser toujours du même
+    # côté, ils se compensent ; au-delà, l'alerte décide). Le seuil de
+    # rotation_vue_max_deg et tout le reste ne changent pas : au seuil, c'est
+    # l'alerte, revérifiée à l'arrêt, et jamais de redressement.
+    rotation_redressement_deg: float = 3.0
+    fenetre_redressement_s: float = 1.0
+    vitesse_redressement_deg_s: float = 3.0
+    attente_redressement_s: float = 0.5
+    redressee_deg: float = 1.5
+    redressement_max_deg: float = 10.0
+    # Les mains d'abord : tant qu'elles sont ramenées vers leur pose figée
+    # (alarme de rotation des mains, correction de leur dérive), et
+    # `calme_mains_redressement_s` après, le carton n'est pas jugé à redresser
+    # (la caméra le voit tourner avec elles).
+    calme_mains_redressement_s: float = 3.0
     # La rotation vue se juge depuis la prise (MesuresBras.rotation) : l'angle
     # lu au levage tant que les mains mesurées ne sont pas montées de
     # `montee_reference_vue_m` depuis le serrage (l'objet encore posé sur la

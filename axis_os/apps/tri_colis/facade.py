@@ -201,6 +201,17 @@ class ConfigFacade:
     observation_max_s: float = 4.0
     tol_realignement_m: float = 0.03
     realignements_max: int = 2
+    # La pose de prise est comptée le long du cap mesuré du robot (#50 : sans
+    # quoi les mains longeaient le carton en biais) s'il est à
+    # `tol_cap_prise_deg` près du cap de prise (face à la table ; le lacet du
+    # carton, lui, se rattrape en rouvrant les bras pour lui : presaisir) ;
+    # au-delà, le robot se réaligne face à la table avant d'insérer (un
+    # réalignement, au plus realignements_max), puis c'est un nouvel accostage.
+    # Essai GPU du 5 décembre 2026, 10 h 40 : chaque pose comptée sur le cap
+    # mesuré à la précédente en gardait l'erreur, et la marche en ajoutait 3° à
+    # chaque déplacement (86,8° → 83,4° → 79,6° → 76,7° pour un cap de prise de
+    # 90°, le carton à 90,4°) : carton pris de travers de 13,7°.
+    tol_cap_prise_deg: float = 4.0
     # Contrôle avant la prise (essai GPU du 3 décembre 2026, 14 h 08 : carton
     # poussé par une main pendant l'insertion, puis mains fermées à l'aveugle
     # sur sa place d'avant) : arrivé à la pose de prise, robot immobile, la
@@ -818,10 +829,13 @@ class FacadeServices:
                 or getattr(self.manip, "attente_marge", False):
             # Carton en train de revenir contre le buste, ou penché, ou sa marge
             # de frottement pas encore jugée au départ du port : la base ne
-            # bouge pas (le temps ne compte pas dans les délais).
+            # bouge pas (le temps ne compte pas dans les délais, et le délai de
+            # blocage repart à la reprise, comme après une attente de sécurité :
+            # un redressement arrête la base 4 s pendant le recul de la table).
             self.loco.halt()
             self._t_accostage += dt
             self._t_stab0 += dt
+            self._progres = None
             if self.manip.a_reposer and not self._penche_signale:
                 self._penche_signale = True
                 self._journal(f"transport arrêté : {self.manip.raison}")
@@ -1173,7 +1187,12 @@ class FacadeServices:
             self.stats["accostages_ratees"] += 1
             return
         obs = Colis(v.couleur, centre, v.confiance, lacet, "", f"revu à la pose de prise : {vu}")
-        cible, raison = self._cible_prise(centre, cap=self._pose().cap)
+        # La pose d'attente sur le cap mesuré ici s'il est à tol_cap_prise_deg près
+        # du cap de prise ; au-delà, face à la table : jamais un cap qui garderait,
+        # et cumulerait, l'erreur de la marche.
+        cap_mesure = self._pose().cap
+        de_travers = abs(math.degrees(_angle(cap_mesure - self.cap_prise))) > cfg.tol_cap_prise_deg
+        cible, raison = self._cible_prise(centre, cap=self.cap_prise if de_travers else cap_mesure)
         if cible is None:
             self._journal(f"carton {v.couleur} revu : {raison}")
             self._etat_accostage = "ECHEC"
@@ -1365,23 +1384,31 @@ class FacadeServices:
         # 4 décembre 2026, 19 h 59 : cap de 86,2 à 87,5° à la pose d'attente pour
         # un cap de prise de 90° ; la pose de prise comptée sur 90°, les mains
         # finissaient 0,9 à 1,7 cm à droite de son centre, la main gauche contre
-        # sa face (test_insertion_1959).
-        cible, raison = self._cible_prise(centre, cap=self._pose().cap)
+        # sa face (test_insertion_1959). Ce cap à tol_cap_prise_deg près du cap de
+        # prise seulement : au-delà, réalignement face à la table.
+        cap_mesure = self._pose().cap
+        de_travers = abs(math.degrees(_angle(cap_mesure - self.cap_prise))) > cfg.tol_cap_prise_deg
+        cible, raison = self._cible_prise(centre, cap=self.cap_prise if de_travers else cap_mesure)
         if cible is None:
             self._journal(f"carton {v.couleur} revu : {raison}")
             self._etat_accostage = "ECHEC"
             self.stats["accostages_ratees"] += 1
             return
         # Réaligné si le CARTON a bougé (sa cible d'avant, à la même distance, le
-        # long du même cap) : le cap mesuré ne change que la ligne d'insertion.
+        # long du même cap) : le cap mesuré ne change que la ligne d'insertion ;
+        # ou si le robot est de travers.
         d = math.hypot(cible.x - centre[0], cible.y - centre[1])
         decalage = math.hypot(cible.x - (v.position[0] - d * math.cos(cible.cap)),
                               cible.y - (v.position[1] - d * math.sin(cible.cap)))
         self._colis_vise, self._insertion = obs, cible
-        if decalage > cfg.tol_realignement_m:
+        if decalage > cfg.tol_realignement_m or de_travers:
             if self._realignements >= cfg.realignements_max:
-                self._journal(f"carton {v.couleur} : cible déplacée de {100 * decalage:.1f} cm "
-                              f"après {self._realignements} réalignement(s) — nouvel accostage")
+                self._journal(f"carton {v.couleur} : "
+                              + (f"robot de travers, cap {math.degrees(cap_mesure):.1f}° pour un "
+                                 f"cap de prise de {math.degrees(self.cap_prise):.1f}° (au plus "
+                                 f"{cfg.tol_cap_prise_deg:g}°)" if de_travers else
+                                 f"cible déplacée de {100 * decalage:.1f} cm")
+                              + f" après {self._realignements} réalignement(s) — nouvel accostage")
                 self._etat_accostage = "ECHEC"
                 self.stats["accostages_ratees"] += 1
                 return
@@ -1396,9 +1423,16 @@ class FacadeServices:
             p = self._pose()
             self._d0 = math.hypot(self._cible.x - p.x, self._cible.y - p.y)
             self.stats["realignements"] = self.stats.get("realignements", 0) + 1
-            self._journal(f"carton {v.couleur} : cible déplacée de {100 * decalage:.1f} cm — "
-                          f"réalignement ({self._realignements}/{cfg.realignements_max}), "
-                          f"puis nouvelle observation")
+            if de_travers:
+                self.stats["realignements_cap"] = self.stats.get("realignements_cap", 0) + 1
+            self._journal(f"carton {v.couleur} : "
+                          + (f"robot de travers, cap {math.degrees(cap_mesure):.1f}° pour un cap "
+                             f"de prise de {math.degrees(self.cap_prise):.1f}° (au plus "
+                             f"{cfg.tol_cap_prise_deg:g}°)"
+                             if de_travers else f"cible déplacée de {100 * decalage:.1f} cm")
+                          + f" — réalignement ({self._realignements}/{cfg.realignements_max})"
+                          + (" face à la table" if de_travers else "")
+                          + ", puis nouvelle observation")
             return
         if bouge <= cfg.tol_observation_m and tourne <= cfg.tol_observation_deg:
             self._journal(f"carton {v.couleur} revu après l'arrêt : {vu}, à {100 * bouge:.1f} cm "

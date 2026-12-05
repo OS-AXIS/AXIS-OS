@@ -668,6 +668,17 @@ class ManipulationService(IService):
         # le port repris après une alerte non confirmée (sa marge rejugée).
         self._reverif: Optional[dict] = None
         self._reprise_port = False
+        # Au port, le carton redressé à l'arrêt (_redresser_port) : la procédure
+        # en cours, les lectures de la caméra en marchant, ce dont les paumes
+        # ont tourné pour lui depuis la pose du début du port (degrés, signé),
+        # et s'il n'est plus à tenter (un redressement manqué).
+        self._redressement: Optional[dict] = None
+        self._vues_marche: deque = deque()
+        self._redresse_deg = 0.0
+        self._redressement_bloque = False
+        self._marge_redressement = 0.0
+        self._t_mains_corrigees = -math.inf
+        self._depart_redressement = False
         self.appui_torse: Optional[float] = None
         self._poids_ref: Optional[float] = None
         # Le niveau du poids lu au début du port, dans sa posture : les
@@ -2293,6 +2304,9 @@ class ManipulationService(IService):
             self.resserrages_ce_port = self.corrections_ce_port = 0
             self._alarme_rotation = False
             self._reverif, self._reprise_port = None, False
+            self._redressement, self._redresse_deg, self._redressement_bloque = None, 0.0, False
+            self._marge_redressement, self._t_mains_corrigees = 0.0, -math.inf
+            self._vues_marche.clear()
         self._port0.update(q=dict(self._q), pos0=(mes["left"][0] + mes["right"][0]) / 2.0)
         self._correction_port = self._correction_visee = (np.zeros(3), np.zeros(3))
         self._hist_derive.clear()
@@ -2337,6 +2351,10 @@ class ManipulationService(IService):
         angles = self._angles_mesures()
         if angles is None:
             return
+        # Pendant un redressement, les mains vont où il les mène : pas de
+        # correction de leur dérive (la surveillance, elle, continue, ses
+        # références tournées avec la pose : _tourner_pose_port).
+        corriger = corriger and self._redressement is None
         mes = self._poses_torse(angles)
         ori0, l0 = self._port0["ori0"], self._port0["ligne0"]
         rv = sum(_rotation_vecteur(mes[c][1] @ ori0[c].T) for c in self._ROULIS) / 2.0
@@ -3812,6 +3830,8 @@ class ManipulationService(IService):
             return
         tau, _ = self._efforts()
         tourne = self._reverifier_rotation(self._surveiller_rotation(tau))
+        if not tourne:
+            tourne = self._redresser_port()
         if not tourne and self.charge is not None and \
                 len(self._hist_charge) == self._hist_charge.maxlen:
             # Les filtre_force dernières lectures (0,1 s) : vu en 0,3 s au plus.
@@ -3911,10 +3931,18 @@ class ManipulationService(IService):
             self.stats.get("rotations_non_confirmees", 0) + 1
         self._noter(f"port : rotation non confirmée à l'arrêt : {vu}, au plus {seuil:g}° ; "
                     f"{mains} ; {poids} — le port reprend, sa marge rejugée base arrêtée")
+        self._reprendre_port(t)
+        return ""
+
+    def _reprendre_port(self, t: float) -> None:
+        """La base arrêtée pour le carton (alerte non confirmée, redressement) :
+        le port reprend, sa marge de frottement rejugée base arrêtée."""
+        r = self.r
         # Les autres causes d'arrêt gardent la base arrêtée (comme
         # _surveiller_mains_port quand le carton y revient).
         self.penche = self._t_resserrage is not None or self._alarme_rotation or (
             self.inclinaison is not None and self.inclinaison > r.inclinaison_max_deg)
+        self._vues_marche.clear()
         # La marge de frottement rejugée base arrêtée, comme au départ du port
         # (attente_marge, _garder_serrage) : sur des lectures du serrage prises à
         # l'arrêt seulement.
@@ -3924,7 +3952,199 @@ class ManipulationService(IService):
             self._t_normales.clear()
             self._poids_port.clear()
             self._reprise_port = True
+
+    def _redresser_port(self) -> str:
+        """Au port, le carton vu tourné de rotation_redressement_deg (ReglagesPrise,
+        redressement), bien avant l'alerte : base arrêtée, rotation relue à
+        l'arrêt, puis les deux mains tournées ensemble autour de leur ligne pour
+        le remettre droit, relu, et le port reprend, sa marge rejugée base
+        arrêtée. L'alerte (rotation_vue_max_deg, _reverifier_rotation) prime,
+        toujours. Rend la raison si la relecture à l'arrêt confirme une rotation
+        au seuil (comme l'alerte : port interrompu), "" sinon."""
+        r, t, rd = self.r, self._horloge(), self._redressement
+        if self._reverif is not None:
+            # L'alerte revérifie : elle seule décide (les mains restent où le
+            # geste les a menées, leurs références avec elles).
+            self._redressement = None
+            return ""
+        # Ce que la caméra voit, moins ce dont les mains mesurées ont tourné autour
+        # de leur ligne depuis le début du port (_surveiller_mains_port) : ce que
+        # la correction de leur dérive ne ramènera pas, le carton qui a glissé
+        # entre les paumes (ou penché au levage, avant le port).
+        mains = (self.rotation_port or (0.0, 0.0, 0.0))[1]
+        v = None if self.rotation_vue is None else self.rotation_vue - mains
+        w = None if self.rotation_vue_verticale is None else self.rotation_vue_verticale - mains
+        if rd is None:
+            if v is not None:
+                self._vues_marche.append((t, v, w))
+            while self._vues_marche and t - self._vues_marche[0][0] > r.fenetre_redressement_s:
+                self._vues_marche.popleft()
+            lus = list(self._vues_marche)
+            if self._alarme_rotation or any(
+                    float(np.linalg.norm(a - b)) > 1e-9
+                    for a, b in zip(self._correction_port, self._correction_visee)):
+                self._t_mains_corrigees = t             # les mains ramenées : elles d'abord
+            if t - self._t_mains_corrigees < r.calme_mains_redressement_s:
+                self._vues_marche.clear()
+                return ""
+            if self._t_attente_marge is not None:
+                # Base arrêtée pour sa marge (départ, reprise) : ses lectures, prises à
+                # l'arrêt, jugeront le carton avant le premier pas.
+                self._depart_redressement = True
+                return ""
+            depart, self._depart_redressement = self._depart_redressement, False
+            if (self._redressement_bloque
+                    or len(lus) < 3
+                    or (not depart and t - lus[0][0] < 0.8 * r.fenetre_redressement_s)):
+                return ""
+            med = float(np.median([x for _, x, _ in lus]))
+            verticales = [y for _, _, y in lus if y is not None]
+            med_v = float(np.median(verticales)) if verticales else None
+            seuil_r = r.rotation_redressement_deg + self._marge_redressement
+            if abs(med) < seuil_r or (
+                    med_v is not None and (abs(med_v) < seuil_r or med * med_v < 0.0)):
+                return ""
+            if r.redressement_max_deg + math.copysign(1.0, med) * self._redresse_deg < 0.5:
+                return ""                       # les paumes déjà au bout : l'alerte veille
+            self._redressement = {"phase": "arret", "t0": t, "lus": []}
+            self.penche = True
+            self.stats["redressements_demandes"] = self.stats.get("redressements_demandes", 0) + 1
+            self._noter(f"port : carton vu tourné de {med:+.1f}° entre les paumes depuis la prise "
+                        f"(caméra, moins les mains mesurées"
+                        + (f" ; {med_v:+.1f}° depuis la verticale" if med_v is not None else "")
+                        + f" ; médianes sur {r.fenetre_redressement_s:g} s ; redressé dès "
+                        f"{r.rotation_redressement_deg:g}°, alerte à {r.rotation_vue_max_deg:g}°) "
+                        f"— base arrêtée, redressement à l'arrêt")
+            return ""
+        self.penche = True
+        if v is not None:
+            rd["lus"].append((t, v, w))
+
+        def relu(depuis: float):
+            lus = [(x, y) for tt, x, y in rd["lus"] if tt >= depuis]
+            if not lus:
+                return None, None, 0
+            ys = [y for _, y in lus if y is not None]
+            return (float(np.median([x for x, _ in lus])),
+                    float(np.median(ys)) if ys else None, len(lus))
+        if rd["phase"] == "arret":
+            if t - rd["t0"] < r.duree_reverification_s:
+                return ""
+            med, med_v, n = relu(rd["t0"] + r.arret_reverification_s)
+            seuil = min(r.rotation_max_deg, r.rotation_vue_max_deg)
+            if n == 0:
+                self._noter("port : redressement abandonné, la caméra ne voit plus le carton à "
+                            "l'arrêt — le port reprend")
+                self._redressement = None
+                self._reprendre_port(t)
+                return ""
+            vu = (f"carton à {med:+.1f}° entre les paumes (caméra moins mains"
+                  + (f" ; {med_v:+.1f}° depuis la verticale" if med_v is not None else "")
+                  + f" ; médianes de {n} lectures, base arrêtée)")
+            if abs(med) >= seuil and (med_v is None or abs(med_v) >= seuil):
+                # Au seuil à l'arrêt : c'est l'alerte, confirmée (jamais de redressement).
+                self._redressement = None
+                return (f"carton tourné de {med:+.0f}° autour de la ligne des mains depuis la "
+                        f"prise, il tourne entre les paumes ; confirmé à l'arrêt : {vu} (au plus "
+                        f"{seuil:g}°)")
+            # Le milieu des deux lectures (depuis le torse, depuis la verticale) : le
+            # buste encore penché les écarte (essai du 4/12, 19 h 59 : +4,5° et +2,0°) ;
+            # l'alerte les veut toutes deux, le redressement les ramène toutes deux.
+            vise = med if med_v is None else (med + med_v) / 2.0
+            # Ce qui reste aux paumes dans le sens du redressement (-vise).
+            reste = max(0.0, r.redressement_max_deg
+                        + math.copysign(1.0, vise) * self._redresse_deg)
+            contraires = med_v is not None and med * med_v < 0.0
+            revenu = abs(med) <= r.redressee_deg or contraires or (
+                med_v is not None and abs(med_v) <= r.redressee_deg)
+            if revenu or reste < 0.5:
+                if revenu:
+                    # Revenu à l'arrêt (la marche le balançait) : rien à redresser ; le
+                    # prochain arrêt pour lui, 1° plus loin seulement (pas d'arrêts en série).
+                    self._marge_redressement += 1.0
+                self._noter(f"port : pas de redressement, {vu} : " + (
+                    "les deux lectures en sens contraire" if contraires else
+                    f"à {r.redressee_deg:g}° près à l'arrêt" if revenu else
+                    f"les paumes déjà à {self._redresse_deg:+.1f}° de leur pose du début du "
+                    f"port (au plus {r.redressement_max_deg:g}°)") + " — le port reprend")
+                self._redressement = None
+                self._reprendre_port(t)
+                return ""
+            angle = -math.copysign(min(abs(vise), reste), vise)
+            rd.update(phase="geste", t_geste=t, angle=angle, fait=0.0, avant=med,
+                      duree=max(1.0, abs(angle) / r.vitesse_redressement_deg_s))
+            self._noter(f"port : {vu} — les deux mains tournent de {angle:+.1f}° autour de "
+                        f"leur ligne, en {rd['duree']:.1f} s, pour le redresser")
+            return ""
+        if rd["phase"] == "geste":
+            # Départ et arrêt en douceur (cosinus) : le carton, que le frottement
+            # tient, suit les paumes sans à-coup.
+            f = min(1.0, (t - rd["t_geste"]) / rd["duree"])
+            vise = rd["angle"] * 0.5 * (1.0 - math.cos(math.pi * f))
+            if self._tourner_pose_port(vise - rd["fait"]):
+                rd["fait"] = vise
+            else:
+                f = 1.0                       # un bras n'y arrive pas : on s'arrête là
+                rd["bras"] = True
+            if f >= 1.0:
+                rd.update(phase="attente", t_attente=t)
+                self._hist_derive.clear()
+            return ""
+        if t - rd["t_attente"] < r.attente_redressement_s + r.duree_reverification_s \
+                - r.arret_reverification_s:
+            return ""
+        med, med_v, n = relu(rd["t_attente"] + r.attente_redressement_s)
+        self._redresse_deg += rd["fait"]
+        reussi = n > 0 and abs(med) <= r.redressee_deg and (
+            med_v is None or abs(med_v) <= r.redressee_deg)
+        vu = ("caméra sans lecture" if n == 0 else
+              f"{med:+.1f}° entre les paumes"
+              + (f", {med_v:+.1f}° depuis la verticale" if med_v is not None else ""))
+        if reussi:
+            self.stats["redressements"] = self.stats.get("redressements", 0) + 1
+            self._noter(f"port : carton redressé ({rd['avant']:+.1f}° → {vu}, mains tournées de "
+                        f"{rd['fait']:+.1f}°, à {self._redresse_deg:+.1f}° de leur pose du début "
+                        f"du port) "
+                        f"— le port reprend, sa marge rejugée base arrêtée")
+        else:
+            self._redressement_bloque = True
+            self.stats["redressements_manques"] = self.stats.get("redressements_manques", 0) + 1
+            self._noter(f"port : redressement manqué ({rd['avant']:+.1f}° → {vu}, mains tournées "
+                        f"de {rd['fait']:+.1f}°"
+                        + (", un bras n'allait pas plus loin" if rd.get("bras") else "")
+                        + f") — plus de redressement pendant ce port ; le port reprend, sa marge "
+                        f"rejugée base arrêtée, l'alerte à {r.rotation_vue_max_deg:g}° veille")
+        self._redressement = None
+        self._reprendre_port(t)
         return ""
+
+    def _tourner_pose_port(self, angle_deg: float) -> bool:
+        """Tourne la pose figée du port (les deux mains, un seul corps rigide :
+        _rigide) de `angle_deg` autour de la ligne qui joint leurs contacts
+        (sens direct autour de gauche − droite, celui de la caméra), et les
+        références de leur surveillance (_surveiller_mains_port) d'autant : la
+        rotation voulue n'y compte pas, une autre si. Faux, rien changé, si un
+        bras n'y arrive pas (bornes, tolérances du corps rigide)."""
+        if self._rigide is None or self._port0 is None or abs(angle_deg) < 1e-9:
+            return self._rigide is not None and self._port0 is not None
+        c0, poses, delta0, ecart0 = self._rigide
+        pg, pd = poses["left"][0], poses["right"][0]
+        milieu = (pg + pd) / 2.0
+        axe = (pg - pd) / max(1e-9, float(np.linalg.norm(pg - pd)))
+        rot = _matrice_rotation(axe * math.radians(angle_deg))
+        avant = self._rigide
+        self._rigide = (c0, {c: (milieu + rot @ (p - milieu), rot @ o, rot @ u)
+                             for c, (p, o, u) in poses.items()}, delta0, ecart0)
+        q = self._q_port()
+        if q is None:
+            self._rigide = avant
+            return False
+        self._port0["ori0"] = {c: rot @ o for c, o in self._port0["ori0"].items()}
+        self._port0["ligne0"] = rot @ self._port0["ligne0"]
+        self._port0["q"] = dict(q)
+        self._ecrire_q(q)
+        self._q_tenu = dict(q)
+        return True
 
     def _niveau_debut_port(self, t: float, lecture: float,
                            poids: float) -> Optional[Tuple[float, float]]:

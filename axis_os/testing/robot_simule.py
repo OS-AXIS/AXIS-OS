@@ -49,7 +49,7 @@ from axis_os.services.locomotion.service import (
 )
 from axis_os.services.manipulation.cinematique import ModeleBras
 from axis_os.services.manipulation.prise import MesuresBras
-from axis_os.services.manipulation.service import Etat, ManipulationService
+from axis_os.services.manipulation.service import Etat, ManipulationService, _rotation_vecteur
 from axis_os.services.navigation.service import Carte, NavigationService, Pose2D
 from axis_os.services.navigation.site_map import SiteMap
 from axis_os.services.notifications import FakeNotificationSink, NotificationCenter
@@ -463,6 +463,46 @@ class SimulatedRobot:
     RAYON_CONTACT_M = 0.015
     VITESSE_ROTATION_DEG_S = 40.0
     ROTATION_CHUTE_DEG = 60.0
+    # Au port (mains du G1), l'objet tenu ne suit les mains que par le
+    # frottement de leurs contacts (essai GPU du 5 décembre 2026, 10 h 40 ;
+    # avant, il restait collé au robot en lacet et ne tournait autour de la
+    # ligne des mains que sous son poids, la marche n'y faisant rien : les
+    # rejeux de #48 à #50 annonçaient un dépôt).
+    #  - Autour de la ligne des mains, un pendule : son poids et ce que la
+    #    marche impose aux mains (la poussée de chaque pas, l'accélération
+    #    centripète dans les virages) contre le frottement en rotation des
+    #    contacts (le couple
+    #    retenu, RAYON_CONTACT_M) ; collé tant que le couple à leur faire
+    #    passer reste sous lui, il glisse au-delà (I θ̈ = τ − τf) et s'arrête
+    #    là où il le retient de nouveau. Les paumes qui tournent l'entraînent.
+    #  - En lacet, il suit le robot tant que le frottement des deux contacts, à
+    #    une largeur l'un de l'autre, retient l'accélération de lacet de la
+    #    base (Iz α) ; au-delà, il glisse.
+    # La marche : à chaque pas (MARCHE_PAS_HZ), une poussée brève des mains
+    # vers l'avant, MARCHE_ACCEL_M_S2 au plus à MARCHE_VITESSE_REF_M_S (en
+    # proportion de la vitesse que la base a prise : elle suit sa consigne en
+    # REPONSE_MARCHE_S), et un freinage plus doux (moyenne nulle : cos⁶ de la
+    # phase du pas). Calée sur l'essai du 5/12 (test_redressement_port) : carton
+    # de 0,5 kg, ligne des mains 8,8 cm au-dessus de son centre et lui 0,3 cm
+    # devant, frottement en rotation des contacts retenant 0,058 N·m (au moins
+    # 0,031 mesurés : à l'arrêt, il y est resté à 4,2° de son équilibre,
+    # test_port_1205) : 6° atteints après 12 s de marche (l'essai : 15,8 s),
+    # gardé à +7° à l'arrêt (l'essai : +6,0° depuis le torse, +6,8° depuis la
+    # verticale, confirmés). Le contact par défaut (RAYON_CONTACT_M) retient
+    # plus de trois fois plus : la marche n'y fait rien. Le
+    # banc relève désormais les accélérations du bassin pour vérifier ce
+    # modèle de la marche.
+    MARCHE_PAS_HZ = 2.9
+    MARCHE_ACCEL_M_S2 = 2.4
+    MARCHE_VITESSE_REF_M_S = 0.30
+    REPONSE_MARCHE_S = 0.4
+    # Les bras du robot simulé sont à leur consigne d'un pas à l'autre, et
+    # cette consigne avance par marches (l'IK ne bouge pas en deçà de 0,1°) :
+    # dérivée deux fois, de fausses accélérations (8 rad/s² pour un geste lent
+    # de 3°/s). Asservis, les vrais bras la suivent en quelques centièmes de
+    # seconde : l'accélération des paumes que sent l'objet tenu est celle d'un
+    # bras qui suit sa consigne en REPONSE_BRAS_S (deux retards du premier ordre).
+    REPONSE_BRAS_S = 0.05
     TORSE_X_M = 0.10
     RAIDEUR_TORSE_N_M = 500.0
     _BRAS = tuple(f"{c}_{a}" for c in ("left", "right") for a in (
@@ -595,6 +635,20 @@ class SimulatedRobot:
         # de tête (`objet_visible`, None : jamais).
         self._centre_tenu: Optional[np.ndarray] = None
         self.rotation_objet_deg = 0.0
+        # Rotation des paumes autour de la ligne des mains depuis la prise
+        # (degrés, sens de la caméra : positif, le dessus de l'objet vers
+        # l'avant) et son accélération (rad/s²) ; vitesse du glissement de
+        # l'objet entre elles (rad/s, même sens) ; la base vue par l'objet
+        # (consigne, vitesse suivie, phase du pas) et son lacet suivi.
+        self._ori_mains0: Optional[Tuple[np.ndarray, np.ndarray]] = None
+        self._rotation_mains_deg, self._accel_rotation_mains = 0.0, 0.0
+        self._rotations_mains: List[float] = []
+        self._paumes_suivies: Optional[List[float]] = None   # REPONSE_BRAS_S
+        self._vitesse_bascule = 0.0
+        self._twist = (0.0, 0.0, 0.0)
+        self._vx_suivie, self._phase_pas = 0.0, 0.0
+        self._cap_prec: Optional[float] = None
+        self._vitesse_lacet_objet = 0.0
         self.objet_visible: Optional[bool] = True
         self.force_torse = 0.0
         self.forearm_table_contacts = 0
@@ -825,7 +879,9 @@ class SimulatedRobot:
         dt = 0.0 if self._dernier_pas is None else min(0.1, maintenant - self._dernier_pas)
         self._dernier_pas = maintenant
         if self.hal.estop_active or self.fallen:
+            self._twist = (0.0, 0.0, 0.0)
             return
+        self._twist = (float(twist.vx), float(twist.vy), float(twist.wz))
         c, s = math.cos(self.heading), math.sin(self.heading)
         self.x += (twist.vx * c - twist.vy * s) * dt
         self.y += (twist.vx * s + twist.vy * c) * dt
@@ -1023,8 +1079,9 @@ class SimulatedRobot:
         la ligne des mains, tourné de rotation_objet_deg : e cos θ - z sin θ,
         e devant la ligne (+), z au-dessus d'elle (+). Le poids fait tourner
         l'objet dans le sens qui l'annule : sous la ligne (z < 0), il revient
-        (pendule) ; au-dessus, il s'en éloigne."""
-        th = math.radians(self.rotation_objet_deg)
+        (pendule) ; au-dessus, il s'en éloigne. θ : ce dont il a glissé entre
+        les paumes, moins ce dont elles ont tourné (sens de la caméra)."""
+        th = math.radians(self.rotation_objet_deg - self._rotation_mains_deg)
         e, z = float(self._centre_tenu[0]), float(self._centre_tenu[2])
         return e * math.cos(th) - z * math.sin(th)
 
@@ -1072,10 +1129,14 @@ class SimulatedRobot:
 
     def _rotation_vue(self) -> Optional[float]:
         """Rotation de l'objet tenu autour de la ligne des mains (degrés),
-        vue par la caméra de tête ; None sans objet, ou s'il n'est pas vu."""
+        vue par la caméra de tête ; None sans objet, ou s'il n'est pas vu.
+        Dans le sens de la caméra du banc (perception.boite.rotation_dessus :
+        direct autour de gauche − droite, positif le dessus vers l'avant) :
+        ce dont les paumes ont tourné, plus ce dont il a glissé entre elles
+        (rotation_objet_deg, compté dans l'autre sens)."""
         if self.held is None or not self.objet_visible:
             return None
-        return float(self.rotation_objet_deg)
+        return float(self._rotation_mains_deg - self.rotation_objet_deg)
 
     def _inclinaison(self) -> Optional[float]:
         """Inclinaison de l'objet tenu (degrés) : 5° par cm de décalage des
@@ -1157,6 +1218,10 @@ class SimulatedRobot:
         self.rotation_objet_deg = 0.0
         self.glissement_m, self._glissement_v = 0.0, 0.0
         self.held = proche
+        # Rien ne glisse ; les paumes, comptées dès le port (_mesurer_paumes).
+        self._oublier_paumes()
+        self._cap_prec, self._vitesse_lacet_objet = self.heading, self._twist[2]
+        self._vx_suivie = self._twist[0]
         return True
 
     def _contacts(self):
@@ -1219,6 +1284,115 @@ class SimulatedRobot:
         self._sur_plateau = False
         self.held, self._centre_tenu, self.rotation_objet_deg = None, None, 0.0
         self.glissement_m, self._glissement_v = 0.0, 0.0
+        self._oublier_paumes()
+
+    def _oublier_paumes(self) -> None:
+        """Plus rien en main : plus de rotation des paumes, ni de glissement."""
+        self._ori_mains0 = None
+        self._rotation_mains_deg, self._accel_rotation_mains = 0.0, 0.0
+        self._rotations_mains, self._vitesse_bascule = [], 0.0
+        self._paumes_suivies = None
+
+    def _mesurer_paumes(self) -> None:
+        """Rotation des paumes autour de la ligne des mains depuis le début du
+        port (_rotation_mains_deg : leur rotation moyenne, angles des bras, le
+        long de gauche − droite), et son accélération (_accel_rotation_mains).
+        Comptée dès le port seulement : au levage et au retour, les paumes du
+        robot simulé tournent de quelques degrés (la cinématique du levage ne
+        tient pas leur orientation), ce que ce modèle ne fait pas suivre au
+        carton, comme avant."""
+        q = self._angles_bras()
+        if self._ori_mains0 is None:
+            if self.manipulation is not None and self.manipulation.etat is Etat.TENU:
+                self._ori_mains0 = (self.modele_contact.gauche.pose(q)[1],
+                                    self.modele_contact.droite.pose(q)[1])
+            return
+        (pg, rg), (pd, rd) = self.modele_contact.gauche.pose(q), self.modele_contact.droite.pose(q)
+        rv = (_rotation_vecteur(rg @ self._ori_mains0[0].T)
+              + _rotation_vecteur(rd @ self._ori_mains0[1].T)) / 2.0
+        ligne = pg - pd
+        th = float(rv @ (ligne / max(1e-9, float(np.linalg.norm(ligne)))))
+        if self._paumes_suivies is None:
+            self._paumes_suivies = [th, th]
+        suivi, k = self._paumes_suivies, min(1.0, self._dt / self.REPONSE_BRAS_S)
+        suivi[0] += (th - suivi[0]) * k
+        suivi[1] += (suivi[0] - suivi[1]) * k
+        h = self._rotations_mains
+        h.append(suivi[1])
+        del h[:-3]
+        self._rotation_mains_deg = math.degrees(th)
+        self._accel_rotation_mains = (h[-1] - 2.0 * h[-2] + h[-3]) / self._dt ** 2 \
+            if len(h) == 3 else 0.0
+
+    def _accel_mains_avant(self) -> float:
+        """Accélération vers l'avant (m/s², repère du robot) que la marche
+        impose aux mains : la poussée de chaque pas, à la vitesse que la base a
+        prise (elle suit sa consigne en REPONSE_MARCHE_S), et, la base qui
+        tourne, l'accélération centripète de l'objet tenu devant elle. Pas
+        l'accélération de la base elle-même au départ et à l'arrêt : la
+        politique de marche y redresse ou penche le buste, ce qui la compense
+        (essai du 5/12 : à l'arrêt de 122,9 s, le carton a avancé de +4,9° à
+        +5,8°, et non reculé, puis il est resté là)."""
+        dt = self._dt
+        vx, vy, wz = self._twist
+        self._vx_suivie += (vx - self._vx_suivie) * min(1.0, dt / self.REPONSE_MARCHE_S)
+        a = 0.0
+        # La marche s'établit avec la vitesse que la base a prise (pas d'à-coup au
+        # premier pas : l'essai du 5/12, de -3,8° à -3,3° en 1 s au départ).
+        intensite = min(1.0, max(abs(self._vx_suivie), abs(vy), 0.25 * abs(wz))
+                        / self.MARCHE_VITESSE_REF_M_S)
+        if intensite > 0.0:
+            self._phase_pas += 2.0 * math.pi * self.MARCHE_PAS_HZ * dt
+            moyenne = 5.0 / 32.0                     # de max(0, cos)⁶ sur un pas
+            p = max(0.0, math.cos(self._phase_pas)) ** 6
+            a += self.MARCHE_ACCEL_M_S2 * intensite * (p - moyenne) / (1.0 - moyenne)
+        return a - wz * wz * float(self._vers_robot(self.held.position)[0])
+
+    def _basculer_a_la_marche(self, retenu: float, a: float) -> None:
+        """Le pendule autour de la ligne des mains (voir MARCHE_PAS_HZ) :
+        poids, accélération `a` des mains vers l'avant (_accel_mains_avant)
+        et paumes qui tournent contre `retenu` (N·m) ; collé tant qu'il
+        suffit, il glisse au-delà (rotation_objet_deg, sens du monde simulé)."""
+        o = self.held
+        m = self._masse(o)
+        e, z = float(self._centre_tenu[0]), float(self._centre_tenu[2])
+        inertie = m * (o.size[1] ** 2 + o.size[2] ** 2) / 12.0 + m * (e * e + z * z)
+        phi = math.radians(self._rotation_mains_deg - self.rotation_objet_deg)
+        x = e * math.cos(phi) + z * math.sin(phi)        # centre, repère du robot
+        zz = -e * math.sin(phi) + z * math.cos(phi)
+        couple = 9.81 * m * x - m * a * zz - inertie * self._accel_rotation_mains
+        w, dt = self._vitesse_bascule, self._dt
+        if w == 0.0:
+            if abs(couple) <= retenu:
+                return                                    # collé : il suit les paumes
+            w = (couple - math.copysign(retenu, couple)) / inertie * dt
+        else:
+            w2 = w + (couple - math.copysign(retenu, w)) / inertie * dt
+            w = 0.0 if w2 * w <= 0.0 else w2              # arrêté : le frottement le retient
+        self._vitesse_bascule = w
+        self.rotation_objet_deg -= math.degrees(w * dt)
+
+    def _suivre_lacet(self) -> float:
+        """Lacet de l'objet tenu par rapport au robot (rad) : il suit la base
+        qui tourne tant que le frottement tangentiel des deux contacts (ce que
+        le poids leur en laisse), à une largeur l'un de l'autre, retient son
+        accélération de lacet (Iz α) ; au-delà, il prend du retard."""
+        dt = self._dt
+        w_base = 0.0 if self._cap_prec is None else \
+            math.remainder(self.heading - self._cap_prec, 2.0 * math.pi) / dt
+        self._cap_prec = self.heading
+        o = self.held
+        if not self.CONTACT_MAIN_M:
+            self._vitesse_lacet_objet = w_base               # mains idéales : collé
+            return self._lacet_tenu
+        m, larg = self._masse(o), float(o.size[0])
+        iz = m * (o.size[0] ** 2 + o.size[1] ** 2) / 12.0
+        mu_n = self._frottement(o) * min(self.forces_contact.values())
+        retenu = 2.0 * math.sqrt(max(0.0, mu_n ** 2 - (m * 9.81 / 2.0) ** 2)) * larg / 2.0
+        a_max = retenu / max(iz, 1e-9) * dt
+        self._vitesse_lacet_objet += max(-a_max, min(a_max, w_base - self._vitesse_lacet_objet))
+        self._lacet_tenu += (self._vitesse_lacet_objet - w_base) * dt
+        return self._lacet_tenu
 
     def _appuyer(self) -> None:
         """Objet tenu descendu jusqu'à un plateau : il y repose, et le
@@ -1258,7 +1432,10 @@ class SimulatedRobot:
             self._contacts_prise = None
         if self.held is None or self.manipulation is None:
             self._sur_plateau = False
+            self._oublier_paumes()
             return
+        if self.CONTACT_MAIN_M:
+            self._mesurer_paumes()
         g, d = self._contacts()
         milieu = (g + d) / 2.0
         eq = getattr(self, "_equilibre", {})
@@ -1275,14 +1452,15 @@ class SimulatedRobot:
             (lg, cg, n), (ld, cd, _) = eq["left"], eq["right"]
             self._centre_tenu = self._centre_tenu + (ld - lg) / (1.0 / cg + 1.0 / cd) * n
         if self._centre_tenu is not None:
-            # Il garde sa place par rapport aux points de contact, et son lacet
-            # par rapport au robot : serré, il tourne avec lui (sans quoi, le
-            # robot qui vire en chemin vers le poste de dépose, il tournait
-            # entre les paumes jusqu'à leur échapper).
+            # Il garde sa place par rapport aux points de contact ; en lacet, il
+            # suit le robot qui vire tant que le frottement des deux contacts le
+            # retient (_suivre_lacet ; avant #48, il ne le suivait pas du tout et
+            # tournait entre les paumes jusqu'à leur échapper ; depuis #48, il
+            # y était collé, quoi qu'il arrive).
             c, s_ = math.cos(self.heading), math.sin(self.heading)
             dx, dy, dz = (float(v) for v in self._centre_tenu)
             milieu = milieu + np.array([c * dx - s_ * dy, s_ * dx + c * dy, dz])
-            self.held.lacet = self.heading + self._lacet_tenu
+            self.held.lacet = self.heading + self._suivre_lacet()
         if self.manipulation.objet is None and self.manipulation.etat in (Etat.LIBRE, Etat.LACHER):
             self.held.position = (float(milieu[0]), float(milieu[1]),
                                   float(milieu[2]))
@@ -1291,6 +1469,7 @@ class SimulatedRobot:
                 self._lacher()                     # rouvert en l'air : il retombe
                 return
             self.held, self._centre_tenu = None, None
+            self._oublier_paumes()
             return
         if self.CONTACT_MAIN_M and min(self.forces_contact.values()) < 0.5 \
                 and self.manipulation.etat not in (Etat.SERRAGE, Etat.FERMETURE):
@@ -1331,9 +1510,14 @@ class SimulatedRobot:
             # retiennent : un pendule (centre sous la ligne) revient à son
             # équilibre ; centre au-dessus, il bascule.
             bras = self._bras_levier()
+            a = self._accel_mains_avant()
             if self.force_torse <= 0.0 and poids * abs(bras) > retenu:
                 self.rotation_objet_deg -= math.copysign(self.VITESSE_ROTATION_DEG_S * self._dt,
                                                          bras)
+                self._vitesse_bascule = 0.0
+            elif self.force_torse <= 0.0 and not self._sur_plateau:
+                # Le poids seul ne le fait pas tourner : la marche, peut-être.
+                self._basculer_a_la_marche(retenu, a)
             # Encore au-dessus de sa place, peu levé : son arête touche la table,
             # qui l'arrête (à 4 cm de levage, vers 24°) et le remet à plat
             # quand on le repose.
@@ -1349,3 +1533,4 @@ class SimulatedRobot:
                 x, y, _ = self.held.position
                 self.held.position = (x, y, self.held.size[2] / 2.0)
                 self.held, self._centre_tenu = None, None
+                self._oublier_paumes()
