@@ -2814,3 +2814,209 @@ détection de rotation (6° et 10°), le contrôle « pas de prise à l'aveugle 
 (mêmes tolérances, même délai), le refus de calibration hors de [0,85 ; 1,15],
 le poids qui chute, le filtre anti-fantôme et la détection de loin
 (`SATURATION_MIN`).
+
+## 23. Essai T1 du 5 décembre 2026, 10 h 40 : le carton bascule entre les paumes en marchant ; prise de travers
+
+Essai GPU de main après la PR #50 (zips `t1_20261205_1038` et `1040`), T1 avec
+`--masse-carton 0.5`, 0 trié. Calibration de charge acceptée (coudes 1,112 et
+1,005), la masse insérée sans être poussée ; les cartons rouges revus de près ;
+le carton rouge de x = 4,40 poussé une fois à l'insertion (2,3 cm, vu au
+contrôle, recul), puis pris (pesé 5,1 N pour 4,91), marge 3,00 jugée base
+arrêtée, port lancé vers le poste A. 16 s plus tard, alerte de rotation
+(+7,5° depuis le torse, +6,7° depuis la verticale), non confirmée à l'arrêt,
+le port reprend ; deux fois ; la troisième (+6,3° et +6,7°) confirmée à
+l'arrêt (+6,0° et +6,8°) : port interrompu, repose refusée (à 3,7 m de sa
+table), carton gardé, arrêt propre. Le relevé du port, les poses du robot sur
+les images de contrôle et le journal du port gardés en extrait dans
+`test/donnees/t1_port_20261205_1040.csv`, `t1_caps_20261205_1040.npz` et
+`t1_journal_20261205_1040_port.txt`.
+
+### 23.1 Mesuré : pas de lacet, un basculement autour de la ligne des mains
+
+`test_port_1205`, sur le relevé et le journal :
+- **pas de lacet entre les paumes** : le lacet du carton par rapport au
+  bassin va de -74,7° à -73,5° de bout en bout (±2,3° au pas), celui de la
+  paire de mains de 1,0° au plus. Le « tourné de -21° » du journal est son
+  lacet dans le MONDE (le banc donnait la position dans le repère du bassin,
+  le lacet dans le monde) : le robot a tourné de -29° (cap 76,7° à la prise,
+  47,7° vers 124 s), le carton avec lui (+2,0° → -25,6° dans le monde ; le
+  journal : +1,2° et -25°). Le frottement des deux contacts, à 24 cm l'un de
+  l'autre, retient 2,04 N·m en lacet : 500 rad/s² pour ce carton, quand la
+  marche et les virages en demandent quelques-uns ;
+- **un basculement autour de la ligne des mains** (vérité, par rapport au
+  torse) : -3,8° en entrant au port (le levage l'avait penché), +0,7° après
+  14 s de marche (+0,31°/s), +4,4° à 123,3 s (la base arrêtée par l'alerte
+  de 122,9 s), +6,2° au bout. La caméra le voyait
+  de -3,7° à +6,0°. À l'arrêt, il ne revient pas (+4,4° → +5,5° en 2,8 s) :
+  le frottement en rotation des contacts le retient contre son poids, au
+  moins 0,031 N·m (0,5 kg, la ligne des mains 8,8 cm au-dessus de son centre,
+  penché de 4,2° de son équilibre) : deux contacts presque ponctuels. Les
+  mains, elles, n'ont tourné que de 1,4° au plus (mesurées) : le carton
+  glisse entre les paumes, poussé vers l'avant à chaque pas ;
+- **la prise de travers** : le cap du robot à l'observation puis au
+  contrôle : 86,8°, 83,4°, 79,6°, 76,7°, pour un carton à 90,0–91,3°. #50
+  comptait chaque pose sur le cap mesuré, qui en gardait l'erreur, et chaque
+  déplacement en ajoutait 3° : pris de travers de 13,7°, les contacts en
+  diagonale.
+
+Les pistes du lacet, chiffrées : limiter la vitesse et l'accélération de lacet
+de la base d'après le frottement (500 rad/s² retenus ; la navigation, au pire
+0,6 rad/s en un pas de 20 ms, 30 rad/s²) ne changerait rien ; tourner sur
+place ou resserrer avant un virage non plus (rien ne glisse en lacet) ; c'est
+le basculement que la caméra surveille désormais, pour arrêter et redresser le
+carton bien avant l'alerte (23.3).
+
+### 23.2 Le robot simulé cachait ce défaut
+
+Depuis #48, l'objet tenu restait collé au robot en lacet (`_lacet_tenu`) et ne
+tournait autour de la ligne des mains que sous son poids : la marche n'y
+faisait rien, les rejeux de #48 à #50 annonçaient un dépôt. Désormais
+(`robot_simule`), il ne suit les mains que par le frottement de leurs
+contacts :
+- en lacet, il suit le robot tant que le frottement des deux contacts, à une
+  largeur l'un de l'autre, retient son accélération de lacet (Iz α) ; au-delà,
+  il prend du retard (un quart de tour en un pas : 78°) ;
+- autour de la ligne des mains, un pendule collé-glissé : son poids, la
+  poussée de chaque pas (`MARCHE_PAS_HZ` 2,9 Hz, `MARCHE_ACCEL_M_S2` 2,4 m/s²
+  au plus à 0,30 m/s, en proportion de la vitesse que la base a prise, de
+  moyenne nulle), l'accélération centripète dans les virages et les paumes qui
+  tournent (leur accélération, celle d'un bras asservi qui suit sa consigne en
+  `REPONSE_BRAS_S`, 0,05 s), contre le frottement en rotation des contacts
+  (`RAYON_CONTACT_M`) ; collé tant qu'il suffit, il glisse au-delà et
+  s'arrête là où il le retient de nouveau ;
+- la caméra de tête simulée le voit dans le sens du banc (positif, le dessus
+  vers l'avant) : ce dont les paumes ont tourné depuis le début du port, plus
+  ce dont il a glissé entre elles.
+Calé sur l'essai (`test_redressement_port`, 1) : les contacts de l'essai
+retenant 0,058 N·m, la ligne des mains 8,8 cm au-dessus du centre, lui 0,3 cm
+devant : immobile, il ne bouge pas ; entré à -3,8°, il atteint 6° après 12 s
+de marche (l'essai : 15,8 s) et y reste à l'arrêt (+7°). Les contacts par
+défaut (15 mm) retiennent plus de trois fois plus : la marche n'y fait rien, et
+les tests d'avant ne changent pas. Limite : la forme du glissement diffère (le
+modèle part vite puis s'essouffle vers 7° ; l'essai, lent, puis 3,7° de plus
+dans les 2 s avant l'alerte), et l'amplitude de la poussée
+des pas selon la vitesse est une hypothèse : le banc relève désormais la
+vitesse du bassin, ses accélérations au plus bas et au plus haut entre deux
+lignes du relevé, et sa vitesse de lacet (`bassin_vx_m_s`,
+`bassin_ax_min_m_s2`, `bassin_ax_max_m_s2`, `bassin_vlacet_deg_s`), pour le
+vérifier au prochain essai ; le journal dit le lacet du carton tenu dans le
+monde et par rapport au bassin.
+
+### 23.3 Au port : le carton redressé à l'arrêt, bien avant l'alerte
+
+`ReglagesPrise` : `rotation_redressement_deg` (3°), `fenetre_redressement_s`
+(1 s), `vitesse_redressement_deg_s` (3°/s), `attente_redressement_s`
+(0,5 s), `redressee_deg` (1,5°), `redressement_max_deg` (10°),
+`calme_mains_redressement_s` (3 s).
+- ce que la caméra voit, moins ce dont les mains mesurées ont tourné autour de
+  leur ligne depuis le début du port (le carton qui a glissé entre les
+  paumes) : sa médiane sur 1 s, depuis le torse ET depuis la verticale, dans
+  le même sens, à 3° : base arrêtée ;
+- à l'arrêt, relu (mêmes délais que la revérification de l'alerte) : au seuil
+  de l'alerte, c'est elle, confirmée (port interrompu, jamais de
+  redressement) ; à 1,5° près, ou les deux lectures en sens contraire, rien
+  (la marche le balançait ; le prochain arrêt 1° plus loin) ; sinon les deux
+  mains tournent ensemble autour de leur ligne (la pose figée du port, un seul
+  corps rigide, bras vérifiés), du milieu des deux lectures, à 3°/s au plus,
+  départ et arrêt en douceur ; les références de la surveillance des mains
+  tournées d'autant (la rotation voulue n'y compte pas, une autre si) ;
+- 0,5 s après, relu : à 1,5° près, redressé ; sinon, manqué, plus de
+  redressement pendant ce port (l'alerte à 6° veille) ; dans les deux cas, le
+  port reprend, sa marge rejugée base arrêtée ;
+- entré au port penché (le levage le penche), il est redressé à l'arrêt avant
+  le premier pas (les lectures de la marge jugée base arrêtée) ;
+- les mains d'abord : pendant que leur surveillance les ramène, et 3 s après,
+  pas de redressement ; jamais à plus de 10° de leur pose du début du port
+  (somme signée : la marche le fait glisser toujours du même côté) ; au-delà,
+  l'alerte décide.
+Façade : un arrêt demandé par les bras (redressement, revérification de
+l'alerte, marge à juger) ne compte plus comme un blocage de l'accostage (le
+délai de blocage repart à la reprise, comme après une attente de sécurité) :
+le redressement du départ arrête la base 4 s pendant le recul de la table,
+« accostage BLOQUÉ (RECUL) » sinon.
+`test_redressement_port` (2, 3) : entré à -3,8°, redressé à l'arrêt avant le
+premier pas (-3,7° → 0,0°), puis à 3° en marchant : jamais 6°, port jamais
+interrompu ; sans redressement, alerte, confirmée, port interrompu, comme à
+l'essai ; au seuil, l'alerte, jamais un redressement ; un redressement manqué
+n'est pas retenté ; la surveillance des mains ne compte pas la rotation
+voulue et en voit toujours une autre.
+
+### 23.4 La prise de travers : le cap ramené face à la table
+
+`ConfigFacade.tol_cap_prise_deg` (4°) : la pose de prise reste comptée le
+long du cap mesuré (#50) s'il est à 4° près du cap de prise (face à la table ;
+le lacet du carton se rattrape en rouvrant les bras pour lui) ; au-delà, le
+robot se réaligne face à la table (un réalignement), puis c'est un nouvel
+accostage ; le recul d'un carton poussé aussi. `test_cap_prise_1205` : à
+86,8° (le premier cap de l'essai), la pose de prise comptée sur 86,8°, comme
+#50 ; à 79,6° (le troisième), « robot de travers », réalignement face à la
+table, pris à 87,7°, les mains à 1,5 cm du centre du carton ; sans la
+correction, la pose de prise comptée sur 79,6°, à 10,8° du carton. Reste ce
+que la base dérive en s'arrêtant (3° à l'essai) : pris au plus à 7° de travers
+environ (4° + 3°) au lieu de 13,7°.
+
+### 23.5 Le rejeu de cet essai, avec le nouveau modèle
+
+`test_rejeu_1205_complet` : le robot simulé dans la scène T1, le carton rouge
+de x = 4,40, la façade dans l'ordre du banc (navigation, façade, locomotion,
+manipulation) ; comme à l'essai, chaque arrêt à la pose d'attente 3,3° à
+droite de son cap, la première insertion qui pousse le carton (2,5 cm), les
+contacts de l'essai (0,058 N·m, ligne des mains 8,8 cm au-dessus du centre),
+le carton entré au port à -3,8°. Perception parfaite : au-delà de 84° de cap,
+l'image synthétique du banc ne détache plus le carton de la table. Le rejeu ne
+reprend pas la dérive de l'insertion : à 13° de travers, les bras du robot
+simulé ne se posent pas pour la pesée, la prise est refusée.
+- **sans les corrections** : arrêts à 86,7°, 86,7°, 83,4°, 83,4° ; pris à
+  83,4° (7,0° de travers), pesé 5,17 N, marge jugée base arrêtée ; vers le
+  poste A, il bascule jusqu'à 6,0° : alerte, confirmée à l'arrêt, port
+  interrompu à 3,5 m de sa table (l'essai : 3,7 m) ; repose refusée (« le
+  robot n'est plus là où il l'a pris (367,6 cm…) ») ; carton gardé, rien de
+  lâché, 0 trié : l'essai ;
+- **avec** : après la poussée, « robot de travers, cap 83,4° » : réalignement
+  face à la table, pris à 86,7° (3,7° de travers) ; redressé à l'arrêt avant le
+  premier pas (-3,7° → -1,2°, un bras arrêtant le geste à +2,5°), puis trois
+  fois en marchant (+3,4 à +3,5° → 0,0°), les mains finies à -7,9° de leur
+  pose du début du port ; la caméra jamais au-delà de 3,8° ; jamais
+  interrompu ; posé sur le plateau du poste A, mains ouvertes, jamais tombé.
+`test_rejeu_1959_complet`, inchangé : la caméra y rejoue les lectures de
+19 h 59, qui ne voient pas les mains tourner ; un redressement demandé
+(+4,5° depuis le torse, +2,0° depuis la verticale, à l'arrêt : -3,3°), manqué,
+plus retenté ; le port continue, déposé au poste C comme avant.
+
+### 23.6 Le carton qui ne peut plus être porté, loin de sa table : proposition
+
+Rien n'est changé : rotation confirmée loin de sa table, la repose est
+refusée, le carton tenu, arrêt propre (« jamais de marche sur une rotation
+confirmée »). Les deux issues, chiffrées :
+- **où le robot était** : à l'essai, la rotation confirmée à 3,7 m de sa
+  table de prise, le robot en (7,30 ; 3,50), à 0,36 m de la pose du poste A,
+  sa destination ; au rejeu, à 3,5 m, à 0,08 m de cette pose ; marge de
+  frottement 2,94 (au moins 2), carton à +6,0° (vu) ;
+- **revenir à la table de prise, lentement, pour l'y reposer** : 3,5 à 3,7 m,
+  37 s à 0,10 m/s. Le modèle : un carton à +6° n'y bouge plus à 0,10, 0,15 ou
+  0,20 m/s (la poussée des pas sous le frottement et le poids qui le
+  ramène), mais il monte à +6,9° en 12 s à 0,30 m/s. Risques : marcher plus
+  d'une demi-minute avec une rotation confirmée, sur une dépendance à la
+  vitesse que seul le relevé du prochain essai confirmera ; l'allée traversée
+  (une personne à 0,98 m à l'essai) ; sa place sur la table peut ne plus être
+  libre ;
+- **le poser sur la table de dépôt la plus proche, si sa marge le permet** :
+  à l'essai, sa destination, à 0,36 m ; quelques secondes à 0,10 m/s, puis la
+  dépose ordinaire (ouverture vérifiée en bas, serrage gardé jusqu'au
+  contact). Penché de 6°, son dessous a 2,1 cm d'écart d'avant en arrière
+  (0,20 m) : l'arête basse touche d'abord, le plateau le remet à plat entre les
+  paumes en descendant (le couple du plateau, quelques dixièmes de N·m, bien
+  au-delà des 0,058 N·m du frottement en rotation). Risques : une table
+  d'une autre couleur (colis mal trié : le dire, le signaler) ; la dernière
+  approche, si elle demande plus que quelques décimètres.
+Recommandation, à décider : la table de dépôt la plus proche, si c'est la
+sienne ou en le signalant, à moins de 0,5 m, à 0,10 m/s au plus, sa marge
+rejugée base arrêtée (au moins 2) ; sinon, comme aujourd'hui, tenu et arrêt
+propre. Le retour à la table de prise, seulement après le relevé du bassin au
+prochain essai (la poussée des pas selon la vitesse).
+
+Ne change pas : JointSafetyGuard, GardienProximite, VLAService, les plafonds
+de couple, le facteur 2, μ 0,8, la marge jugée base arrêtée, la détection de
+rotation (6° et 10°, mêmes revérifications), « pas de prise à l'aveugle », le
+refus de calibration hors de [0,85 ; 1,15], le poids qui chute, la repose
+refusée loin de sa table.

@@ -10,6 +10,34 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### Essai GPU du 5 décembre 2026, 10 h 40 : carton redressé à l'arrêt au port, cap de prise borné, robot simulé au frottement
+
+Détail dans docs/validation_port_carton.md, §23.
+- Au port, le carton vu tourné entre les paumes (la caméra moins ce dont les
+  mains mesurées ont tourné, depuis le torse et depuis la verticale) de
+  `ReglagesPrise.rotation_redressement_deg` (3°) : base arrêtée, relu à
+  l'arrêt, les deux mains tournées ensemble autour de leur ligne pour le
+  redresser, relu, le port reprend, sa marge rejugée base arrêtée
+  (`fenetre_redressement_s`, `vitesse_redressement_deg_s`,
+  `attente_redressement_s`, `redressee_deg`, `redressement_max_deg`,
+  `calme_mains_redressement_s`). L'alerte (6°) prime, inchangée ; un
+  redressement manqué n'est pas retenté. Statistiques `redressements_demandes`,
+  `redressements`, `redressements_manques`.
+- `ConfigFacade.tol_cap_prise_deg` (4°) : la pose de prise comptée sur le cap
+  mesuré à 4° près du cap de prise ; au-delà, réalignement face à la table
+  (statistique `realignements_cap`), le recul d'un carton poussé aussi.
+- Façade : un arrêt demandé par les bras (redressement, revérification,
+  marge à juger) ne compte plus comme un blocage de l'accostage.
+- `SimulatedRobot` : l'objet tenu ne suit les mains que par le frottement de
+  leurs contacts (lacet : `_suivre_lacet` ; autour de la ligne des mains, un
+  pendule collé-glissé excité par la marche : `MARCHE_PAS_HZ`,
+  `MARCHE_ACCEL_M_S2`, `MARCHE_VITESSE_REF_M_S`, `REPONSE_MARCHE_S`,
+  `REPONSE_BRAS_S`) ; sa rotation vue dans le sens de la caméra du banc, les
+  paumes comptées dès le port. Contacts par défaut : rien ne change.
+- Banc T1 : au relevé, `bassin_vx_m_s`, `bassin_ax_min_m_s2`,
+  `bassin_ax_max_m_s2`, `bassin_vlacet_deg_s` ; au journal, le lacet du
+  carton tenu dans le monde et par rapport au bassin.
+
 ### Essai GPU du 4 décembre 2026, 19 h 59 : rotation vue depuis la verticale, alerte revérifiée à l'arrêt, contrôle de près des cartons pâles, insertion centrée
 
 Détail dans docs/validation_port_carton.md, §22.
