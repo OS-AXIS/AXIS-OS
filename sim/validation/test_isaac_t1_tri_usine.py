@@ -735,8 +735,18 @@ def main():
                 continue
             pc_, q_ = c_["obj"].get_world_pose()
             r_ = vers_robot(np.asarray(pc_, dtype=float))
+            # Position dans le repère du bassin, lacet dans le MONDE : le dire
+            # (essai GPU du 5 décembre 2026, 10 h 40 : « tourné de -21° », lu comme
+            # un lacet entre les paumes ; le robot avait tourné, le carton avec
+            # lui). Le carton tenu : aussi son lacet par rapport au bassin.
+            lw_ = math.degrees(2 * math.atan2(float(q_[3]), float(q_[0])))
+            rel_ = ""
+            if c_["lieu"] == "porte":
+                qr_ = robot.get_world_pose()[1]
+                lr_ = math.degrees(2 * math.atan2(float(qr_[3]), float(qr_[0])))
+                rel_ = f", {math.remainder(lw_ - lr_, 360.0):.0f}° du bassin"
             parts.append(f"{c_['couleur']} réel ({r_[0]:.3f}, {r_[1]:.3f}, {r_[2]:.3f}) "
-                         f"tourné de {math.degrees(2 * math.atan2(float(q_[3]), float(q_[0]))):.0f}°")
+                         f"tourné de {lw_:.0f}° (monde{rel_})")
         return "cartons : " + (", ".join(parts) if parts else "aucun sur la table")
 
     # Calibration des mains, au début de la boucle (la politique d'équilibre
@@ -1429,9 +1439,35 @@ def main():
                           "bassin_tangage_deg", "bassin_roulis_deg", "rotation_vue_ref_deg",
                           # Essai GPU du 4 décembre 2026, 19 h 59 : la rotation vue
                           # depuis la verticale (MesuresBras.rotation_verticale).
-                          "rotation_vue_verticale_deg"])
+                          "rotation_vue_verticale_deg",
+                          # Essai GPU du 5 décembre 2026, 10 h 40 : ce que la marche
+                          # impose au carton (le bassin vers l'avant : vitesse, et
+                          # accélérations au plus bas et au plus haut depuis la
+                          # ligne d'avant ; sa vitesse de lacet), pour vérifier le
+                          # modèle du robot simulé (robot_simule, MARCHE_PAS_HZ).
+                          "bassin_vx_m_s", "bassin_ax_min_m_s2", "bassin_ax_max_m_s2",
+                          "bassin_vlacet_deg_s"])
     pas_releve = [0]
     suivi_port = {"actif": False}
+    # La base à chaque pas (relever_prise) : (instant, position, cap) d'avant, sa
+    # vitesse vers l'avant d'avant, et les accélérations au plus bas et au plus
+    # haut depuis la dernière ligne du relevé.
+    base_ = {"prec": None, "vx": None, "ax": [], "vlacet": None}
+
+    def suivre_base(t):
+        p_, q_ = robot.get_world_pose()
+        cap_ = 2.0 * math.atan2(float(q_[3]), float(q_[0]))
+        prec_ = base_["prec"]
+        base_["prec"] = (t, np.asarray(p_, dtype=float)[:2].copy(), cap_)
+        if prec_ is None or t - prec_[0] <= 1e-6:
+            return
+        dt_ = t - prec_[0]
+        d_ = (base_["prec"][1] - prec_[1]) / dt_
+        vx_ = float(d_[0] * math.cos(cap_) + d_[1] * math.sin(cap_))
+        if base_["vx"] is not None:
+            base_["ax"].append((vx_ - base_["vx"]) / dt_)
+        base_["vx"] = vx_
+        base_["vlacet"] = math.degrees(math.remainder(cap_ - prec_[2], 2.0 * math.pi) / dt_)
 
     def orientation_carton(c_):
         """VÉRITÉ SIMULATION : (roulis, tangage, lacet) du carton `c_` dans le
@@ -1472,8 +1508,10 @@ def main():
                 math.degrees(math.atan2(float(z_[1]), float(z_[2]))))
 
     def relever_prise(t):
+        suivre_base(t)
         rel_ = manip.releve_fermeture()
         if rel_ is None:
+            base_["ax"] = []
             return
         pas_releve[0] += 1
         if rel_["phase"] == "TENU" and pas_releve[0] % 5:
@@ -1497,6 +1535,10 @@ def main():
         pe_ = penche_carton(c_)[0][:2] if c_ is not None else (None, None)
         axes_ = (pe_[1], pe_[0], *bassin_vertical(), rel_.get("rotation_vue_ref"),
                  rel_.get("rotation_vue_verticale"))
+        ax_ = base_["ax"]
+        base_ligne = (base_["vx"], min(ax_) if ax_ else None, max(ax_) if ax_ else None,
+                      base_["vlacet"])
+        base_["ax"] = []
 
         def f3(v):
             return "" if v is None else f"{v:.3f}"
@@ -1514,7 +1556,7 @@ def main():
                 + [f3(m_["couples"].get(f"{cote_}_{a}_joint")) for a in ARTIC_CSV]
                 + [f3(m_["angles"].get(f"{cote_}_{a}_joint")) for a in ARTIC_CSV]
                 + [f3(v) for v in (*lig_, *ch_, rel_["rotation_vue"], *ori_, *rel_c, *rel_p, *port_,
-                                   *axes_)])
+                                   *axes_, *base_ligne)])
     print(f"  juge des contacts (vérité simulation) : "
           + (f"actif ({capteurs.methode}) sur {capteurs.corps}" if juge else "indisponible")
           + (f" — {' ; '.join(capteurs.raisons)}" if capteurs.raisons else ""), flush=True)
