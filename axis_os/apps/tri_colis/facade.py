@@ -227,6 +227,17 @@ class ConfigFacade:
     controle_max_s: float = 3.0
     marge_controle_m: float = 0.12
     points_controle_min: int = 200
+    # Saturation minimale des pixels de sa couleur, dans cette zone seulement
+    # (couleur.masque_couleur) : 0,15 et non SATURATION_MIN (0,25), réglé pour
+    # reconnaître un carton détecté de loin. Essai GPU du 4 décembre 2026,
+    # 19 h 59 : de la pose de prise, sous les quatre lampes, le dessus est pâle
+    # (saturation 0,18 à 0,21 au 1er centile, 0,22 à 0,25 médiane, luminosité
+    # 0,95) ; à 0,25, les cartons rouges n'en gardaient que 18 à 27 %, épars,
+    # « dessus vu sur 15 à 20 cm de large, pour 24 : coupé sur le côté », jamais
+    # revus ; le vert passait de justesse (322 et 476 points). Dans la zone, rien
+    # d'autre : au plus 98 pixels, les bords du même carton ; gris et blanc sous
+    # 0,10.
+    saturation_controle_min: float = 0.15
     duree_stabilisation_s: float = 0.6
     # Après une prise ratée : temps laissé aux mains pour s'ouvrir en grand
     # avant de reculer (voir reinitialiser_manipulation).
@@ -373,6 +384,7 @@ class FacadeServices:
         # Jusqu'à cet instant, les mains lâchent le carton : pas de recul.
         self._liberation_jusqua = 0.0
         self._colis_vise: Optional[Colis] = None   # colis à revoir de face
+        self._reouverture = False      # bras rouverts pour le carton revu (PRESAISIE)
         # Arrêt à faire à l'arrivée de la navigation lancée par _lancer_nav
         # (voir ConfigFacade.duree_visee_s) ; son début.
         self._arret_a_faire, self._t_arret = False, 0.0
@@ -669,7 +681,7 @@ class FacadeServices:
             self._journal(f"pose d'attente à {ri:.2f} m de la pose de prise : {cadrage}")
         self._insertion = cible
         self._colis_vise = colis
-        self._observation_requise, self._realignements = True, 0
+        self._observation_requise, self._realignements, self._reouverture = True, 0, False
         return ok, raison
 
     def _coins(self, colis: Colis) -> np.ndarray:
@@ -715,11 +727,12 @@ class FacadeServices:
                    f"{cfg.recul_attente_max:.2f} m (au mieux, marge {100 * marge:.0f} %, au "
                    f"moins {100 * cfg.marge_cadrage:.0f}) : vu au mieux")
 
-    def _cible_prise(self, centre) -> Tuple[Optional[Pose2D], str]:
+    def _cible_prise(self, centre, cap: Optional[float] = None) -> Tuple[Optional[Pose2D], str]:
         """Pose de prise devant un carton de centre `centre` : sur le cap de
-        prise, à la distance de prise (allongée par le service de
-        manipulation si les avant-bras doivent passer au-dessus du
-        plateau). (None, raison) si aucune ne convient."""
+        prise (ou `cap`, celui que le robot a, mesuré), à la distance de
+        prise (allongée par le service de manipulation si les avant-bras
+        doivent passer au-dessus du plateau) : le milieu des mains sur le
+        centre du carton. (None, raison) si aucune ne convient."""
         d = self.cfg.distance_prise
         self._posture_prise = None
         if getattr(self.manip, "mesures", None) is not None:
@@ -734,8 +747,9 @@ class FacadeServices:
                     self._journal(f"prise : {raison}")
             if d is None:
                 return None, f"prise impossible : {raison}"
-        c, s = math.cos(self.cap_prise), math.sin(self.cap_prise)
-        return Pose2D(centre[0] - d * c, centre[1] - d * s, self.cap_prise), ""
+        cap = self.cap_prise if cap is None else cap
+        c, s = math.cos(cap), math.sin(cap)
+        return Pose2D(centre[0] - d * c, centre[1] - d * s, cap), ""
 
     def _oublier(self, couleur: Optional[str] = None) -> None:
         """Oublie les estimations d'un carton (de tous, sans couleur) :
@@ -968,7 +982,10 @@ class FacadeServices:
             return
         if self._phase == "PRESAISIE" and self._etat_accostage == "EN_ROUTE":
             if self.manip.etat is Etat.PRET:           # bras grands ouverts
-                if self._observation_requise and self._colis_vise is not None:
+                if self._reouverture:                  # rouverts pour le carton revu
+                    self._reouverture = False
+                    self._lancer_insertion()
+                elif self._observation_requise and self._colis_vise is not None:
                     self._debut_observation()
                 else:
                     self._lancer_insertion()
@@ -1063,7 +1080,7 @@ class FacadeServices:
             pres = (np.abs(q @ u) <= cfg.profondeur / 2 + cfg.marge_controle_m) \
                 & (np.abs(q @ np.array([-u[1], u[0]])) <= cfg.largeur / 2 + cfg.marge_controle_m) \
                 & (dz > 0.01 - cfg.hauteur / 2) & (dz < cfg.hauteur / 2 + 0.03)
-        garde = pres & masque_couleur(rgb, v.couleur)
+        garde = pres & masque_couleur(rgb, v.couleur, cfg.saturation_controle_min)
         n = int(garde.sum())
         return pts[garde][::max(1, n // 6000)], n, (t_ns / 1e9 if t_ns else self._horloge())
 
@@ -1156,7 +1173,7 @@ class FacadeServices:
             self.stats["accostages_ratees"] += 1
             return
         obs = Colis(v.couleur, centre, v.confiance, lacet, "", f"revu à la pose de prise : {vu}")
-        cible, raison = self._cible_prise(centre)
+        cible, raison = self._cible_prise(centre, cap=self._pose().cap)
         if cible is None:
             self._journal(f"carton {v.couleur} revu : {raison}")
             self._etat_accostage = "ECHEC"
@@ -1165,10 +1182,10 @@ class FacadeServices:
         # Recul à la pose d'attente devant le carton revu (bras ouverts,
         # lentement), puis le revoir en entier (observation) avant d'insérer.
         self._realignements += 1
-        c, s_ = math.cos(self.cap_prise), math.sin(self.cap_prise)
+        c, s_ = math.cos(cible.cap), math.sin(cible.cap)
         ri, _ = self._recul_attente(obs, cible)
         self._colis_vise, self._insertion, self._observe = obs, cible, None
-        self._cible = Pose2D(cible.x - ri * c, cible.y - ri * s_, self.cap_prise)
+        self._cible = Pose2D(cible.x - ri * c, cible.y - ri * s_, cible.cap)
         self._phase, self._vmax = "ACCOSTAGE", cfg.v_insertion
         self._t_accostage = self._horloge()
         p = self._pose()
@@ -1343,13 +1360,23 @@ class FacadeServices:
             self._journal(f"carton {v.couleur} a BOUGÉ de {100 * bouge:.1f} cm et {tourne:.1f}° "
                           f"depuis la dernière estimation ({v.vu or 'détection'}) — prise sur "
                           f"la nouvelle : {vu}")
-        cible, raison = self._cible_prise(centre)
+        # Le milieu des mains sur le centre du carton revu, le long du cap que le
+        # robot a vraiment (mesuré, immobile), celui de l'insertion. Essai GPU du
+        # 4 décembre 2026, 19 h 59 : cap de 86,2 à 87,5° à la pose d'attente pour
+        # un cap de prise de 90° ; la pose de prise comptée sur 90°, les mains
+        # finissaient 0,9 à 1,7 cm à droite de son centre, la main gauche contre
+        # sa face (test_insertion_1959).
+        cible, raison = self._cible_prise(centre, cap=self._pose().cap)
         if cible is None:
             self._journal(f"carton {v.couleur} revu : {raison}")
             self._etat_accostage = "ECHEC"
             self.stats["accostages_ratees"] += 1
             return
-        decalage = math.hypot(cible.x - self._insertion.x, cible.y - self._insertion.y)
+        # Réaligné si le CARTON a bougé (sa cible d'avant, à la même distance, le
+        # long du même cap) : le cap mesuré ne change que la ligne d'insertion.
+        d = math.hypot(cible.x - centre[0], cible.y - centre[1])
+        decalage = math.hypot(cible.x - (v.position[0] - d * math.cos(cible.cap)),
+                              cible.y - (v.position[1] - d * math.sin(cible.cap)))
         self._colis_vise, self._insertion = obs, cible
         if decalage > cfg.tol_realignement_m:
             if self._realignements >= cfg.realignements_max:
@@ -1361,9 +1388,9 @@ class FacadeServices:
             # Se replacer devant le carton revu (bras ouverts, lentement),
             # puis le regarder de nouveau.
             self._realignements += 1
-            c, s = math.cos(self.cap_prise), math.sin(self.cap_prise)
+            c, s = math.cos(cible.cap), math.sin(cible.cap)
             ri, _ = self._recul_attente(obs, cible)
-            self._cible = Pose2D(cible.x - ri * c, cible.y - ri * s, self.cap_prise)
+            self._cible = Pose2D(cible.x - ri * c, cible.y - ri * s, cible.cap)
             self._phase, self._vmax = "ACCOSTAGE", cfg.v_insertion
             self._t_accostage = self._horloge()
             p = self._pose()
@@ -1377,6 +1404,31 @@ class FacadeServices:
             self._journal(f"carton {v.couleur} revu après l'arrêt : {vu}, à {100 * bouge:.1f} cm "
                           f"et {tourne:.1f}° de la dernière estimation")
         self._observe = obs
+        if cfg.presaisie_ajustee and getattr(self.manip, "etat", None) is Etat.PRET \
+                and getattr(self.manip, "mesures", None) is not None:
+            # Les bras ouverts pour LUI, tel qu'il vient d'être revu, du cap que le
+            # robot a (presaisir les rouvre s'il le faut) : avant d'avancer.
+            r = self.manip.presaisir(Objet(obs.position, cfg.largeur, cfg.profondeur, cfg.hauteur,
+                                           lacet=obs.lacet), jeu=cfg.jeu_presaisie_m)
+            if not r.ok:
+                self._journal(f"carton {v.couleur} revu : {r.reason}")
+                self._etat_accostage = "ECHEC"
+                self.stats["accostages_ratees"] += 1
+                return
+            # Le carton entre les paumes MESURÉES : leur milieu décalé de `e` (vers
+            # la gauche), la pose de prise l'est d'autant.
+            e = float(getattr(self.manip, "milieu_paumes", 0.0) or 0.0)
+            if abs(e) > 1e-3:
+                ins = self._insertion
+                self._insertion = Pose2D(ins.x + e * math.sin(ins.cap),
+                                         ins.y - e * math.cos(ins.cap), ins.cap)
+            if self.manip.etat is Etat.PRESAISIE:
+                self._journal(f"carton {v.couleur} revu, lacet {math.degrees(obs.lacet):+.1f}° : "
+                              f"bras rouverts pour lui avant l'insertion")
+                self.stats["reouvertures"] = self.stats.get("reouvertures", 0) + 1
+                self._phase, self._t_accostage, self._reouverture = \
+                    "PRESAISIE", self._horloge(), True
+                return
         self._lancer_insertion()
 
     def _viser(self) -> None:
@@ -1625,6 +1677,18 @@ class FacadeServices:
                 self._depose_basse = pd.hauteur
                 return True, ""
         r = self.manip.poser(hauteur_surface=pd.hauteur if pd else None)
+        return r.ok, r.reason or ""
+
+    def reposer_colis(self) -> Tuple[bool, str]:
+        """Rotation du carton confirmée à l'arrêt pendant le port
+        (ManipulationService, revérifiée base arrêtée) : la navigation annulée,
+        la base arrêtée, puis la repose sûre, là où il a été pris, sur sa table
+        (poser(sur_sa_table=True) : chemin et ouverture vérifiés avant de
+        bouger). Refusée, l'objet tenu, si le robot a quitté sa table : aucune
+        table n'est connue sous les mains (jamais de marche sur une rotation
+        confirmée)."""
+        self.suspendre()
+        r = self.manip.poser(sur_sa_table=True)
         return r.ok, r.reason or ""
 
     def manipulation(self) -> str:

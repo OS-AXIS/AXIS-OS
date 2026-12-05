@@ -2683,3 +2683,134 @@ plafonds de couple, le facteur 2, μ 0,8, la marge jugée base arrêtée, la
 détection de rotation (6° et 10°), la vérification « pas de prise à
 l'aveugle » (mêmes tolérances, même délai), le poids qui chute, le filtre
 anti-fantôme.
+
+## 22. Essai T1 du 4 décembre 2026, 19 h 59 : rotation vue à la marche, rouges pas revus de près, insertions qui poussent
+
+Essai GPU de main après la PR #49 (zips `t1_20261204_1958` et `1959`,
+identiques), T1 avec `--masse-carton 0.5`, 0 trié. La calibration de charge
+refusée (masse poussée deux fois à l'insertion, prise décentrée, gain du coude
+gauche 1,415) ; les deux cartons rouges jamais revus de près (« dessus vu sur
+15 à 20 cm de large, pour 24 : coupé sur le côté ») ; le carton bleu pris
+(marge 3,27 jugée base arrêtée), port lancé, interrompu 2,8 s plus tard
+(« carton tourné de +6° autour de la ligne des mains depuis la prise (caméra
+de tête ; au plus 6°) »), mission terminée. Pour la première fois, les images
+de la caméra de tête à la pose d'attente et à la pose de prise (#49) : 12,
+gardées en extrait dans `test/donnees/t1_images_20261204_1959.npz` ; le
+relevé du port du carton bleu dans `t1_port_20261204_1959.csv`.
+
+### 22.1 La fausse rotation au port
+
+La caméra compte l'angle du dessus depuis l'axe du TORSE (#48 :
+`MesuresBras.rotation`), où un carton tenu sans glisser garde le sien. Mesuré
+sur le relevé (`test_rotation_port_1959`, 1) :
+- dès les premiers pas, le torse a basculé en arrière : à l'alerte, 2,2° de
+  plus qu'au levage, où la référence est lue (bassin de -2,5° à -6,5°, taille
+  de +2,6° à +4,5° ; 2,8° en arrière dans les 0,3 premières secondes du
+  port) ;
+- le carton, qui pend sous la ligne des mains (prise en pendule, la ligne
+  6 cm au-dessus de son centre de gravité), est resté près de la verticale :
+  3,6° au plus pendant le port depuis la prise, 2,7° à l'alerte (vérité) ; le
+  juge, qui compte dans le repère du bassin, en voyait 6,5 (le bassin penché
+  de 4° de plus) ;
+- depuis l'axe du torse, il « tournait » de ce dont le torse avait tourné :
+  4,8° (vérité), lu 6,2° (la vue, ±1° à la marche). Les mains, elles, n'ont
+  tourné que de 1° (mesurées) : c'est le carton qui pend.
+La référence « depuis la prise » de #48 ne retire qu'un tangage constant ;
+celui que la marche ajoute, non. Correction : `MesuresBras.rotation_verticale`,
+le même dessus vu par la même caméra, compté depuis la verticale (au banc :
+les mêmes points, dans le repère redressé). Le carton n'est jugé tourné, depuis
+la prise, que s'il l'est dans les deux ; sans cette lecture, depuis le torse
+seul, comme avant. Les lectures de 19 h 59 rejouées : avant, alerte à
+184,06 s, comme à l'essai ; après, aucune (4,0° au plus depuis la verticale).
+Un carton vraiment tourné de 6° (les deux) l'est toujours ; tenu sans glisser,
+le torse redressé de 6° (la verticale seule, le cas que #48 écartait), ou
+pendu, le torse penché de 6° (le torse seul) : jamais.
+
+### 22.2 L'alerte au port : revérifiée à l'arrêt
+
+Une seule lecture de la caméra, prise en marchant, terminait la mission.
+Désormais (`ReglagesPrise.arret_reverification_s`, 0,6 s ;
+`duree_reverification_s`, 1,5 s ; `croissance_rotation_deg`, 1°) :
+- l'alerte arrête la base, toujours, aussitôt ;
+- la rotation est revérifiée à l'arrêt : les lectures de la caméra prises à
+  partir de 0,6 s (la marche arrêtée, le torse revenu debout), jusqu'à 1,5 s ;
+  leur médiane encore au seuil (les deux lectures), ou plus de lecture du tout
+  : confirmée ; un carton qui tourne encore (trois lectures qui montent, la
+  dernière 1° au-delà de l'alerte) : confirmée sans attendre ; les mains
+  mesurées (10°) et le poids qui chute jugent pendant ce temps ;
+- non confirmée : le port reprend, sa marge rejugée base arrêtée (« jugée
+  base arrêtée, avant de repartir ») ;
+- confirmée : le port s'interrompt (jamais de reprise). L'app (état REPOSER) :
+  le robot encore à sa place de prise, le carton reposé là où il a été pris
+  (repose sûre de #45, `poser(sur_sa_table=True)`), ce colis seul abandonné et
+  signalé, la mission continue ; parti de sa table, aucune table n'est connue
+  sous les mains : repose refusée, colis tenu, arrêt propre, intervention
+  requise (la raison dite).
+`test_prise_pendule` (carton qui tourne en pendule) : interrompu à 8,8° (au
+plus 10°), la base arrêtée dès l'alerte comme avant.
+
+### 22.3 Le contrôle de près : le dessus rouge pâle
+
+Mesuré sur les images de contrôle (`test_controle_images_1959`) : de la pose de
+prise, sous les quatre lampes, le dessus rouge est rose pâle, saturation 0,21 à
+0,29, médiane 0,24, sous le seuil de `masque_couleur` (`SATURATION_MIN`, 0,25,
+réglé pour la détection de loin) ; il n'en restait que 18 à 27 %, épars. Le
+vert (0,22 à 0,23 médiane) passait de justesse. Correction :
+`ConfigFacade.saturation_controle_min` (0,15) pour le seul contrôle de près, où
+les points sont déjà triés en 3D (12 cm autour de la place observée). Sur les
+images de l'essai : les rouges revus en largeur entière (23 × 15 cm), à 0,3 cm
+et 0,1° de leur vraie place (vus poussés : 2,3 cm et 4,0°) ; la masse, de 58 000
+points au lieu de 350 à 820 ; le carton retiré de l'image : 0 point, pas revu,
+pas de prise à l'aveugle. La détection de loin garde 0,25.
+
+### 22.4 L'insertion qui pousse
+
+Mesuré (`test_insertion_1959`) sur les poses du robot (celles de la caméra de
+tête), la vérité des cartons rouges et le journal :
+- toutes les insertions poussent le carton : vers l'avant (+1,7 à +2,3 cm),
+  vers la droite du robot (+0,1 à +0,8 cm), tourné dans le sens direct (+1,3 à
+  +4,0°) : la main GAUCHE frotte la face gauche en avançant ;
+- le robot immobile à la pose d'attente avait un cap de 86,2 à 87,5° (91,5
+  une fois) pour un cap de prise de 90° ; la pose de prise comptée sur 90°, les
+  mains longeaient le carton décalées vers la droite. Rejouées en géométrie
+  (paumes de la pré-saisie au modèle) : reste du côté gauche 2,1 à 3,3 cm, du
+  côté droit 2,6 à 5,3 ; mains finies 0,9 à 1,7 cm à côté du centre ;
+- la main gauche grande ouverte reste 1,1 cm en deçà de sa consigne (mesuré à
+  la fermeture) ;
+- après la 1re poussée, les bras restés ouverts pour la masse à 90°, revue à
+  96° puis 103° (`presaisir` ne faisait rien, bras déjà ouverts).
+Corrections (`FacadeServices`, `ManipulationService.presaisir`) :
+- la pose de prise comptée le long du cap mesuré à la pose d'attente : le milieu
+  des mains sur le centre du carton ; réaligné seulement si le carton a bougé ;
+- les bras rouverts pour le carton tel que revu (son lacet, le cap du robot),
+  de l'ouverture d'où ils sont (jamais un saut de consigne) ; ce dont les mains
+  mesurées restent en deçà de leur consigne ajouté à l'ouverture, et le
+  carton centré entre elles (`milieu_paumes`).
+Les mêmes insertions, rejouées avec la correction (la base arrivée sur sa
+cible) : le côté le plus serré passe de 2,1 à 3,7 cm, les mains finies sur le
+centre. Dans la façade, le robot de travers à 87° : la pose de prise comptée
+sur 87,0°, le milieu des mains arrivé à 1,5 cm du centre, la tolérance de
+position de la base, qui reste (dans un sens ou dans l'autre, plus toujours à
+droite comme à l'essai). Reste aussi le balancement de la marche (vu sur la vue de
+diagnostic, quelques degrés de lacet à chaque pas), que le jeu de 3,5 cm doit
+absorber ; une poussée de plus de 2 cm reste vue par le contrôle de près (pas
+de prise à l'aveugle).
+
+### 22.5 Le rejeu complet
+
+`test_rejeu_1959_complet` : le robot simulé dans la scène T1, la vraie chaîne
+de perception, le robot immobile de travers à 87° à chaque pose d'attente ; la
+calibration de charge (gains 0,918 et 1,132) ; le carton bleu revu de près,
+pris, pesé, marge jugée base arrêtée ; porté jusqu'au poste C, la caméra
+rejouant les lectures de 19 h 59 (jusqu'à +6,2° depuis le torse, +4,1° depuis
+la verticale) : jamais interrompu ; posé sur le plateau du poste C. Le même
+rejeu sur main s'arrête à la calibration : gain du coude droit 1,162, hors de
+[0,85 ; 1,15], la pose de prise comptée sur 90° pour un robot à 87° (à
+l'essai : gauche 1,415).
+
+Ne change pas : JointSafetyGuard, GardienProximite, VLAService, les plafonds
+de couple, le facteur 2, μ 0,8, la marge jugée base arrêtée, les seuils de la
+détection de rotation (6° et 10°), le contrôle « pas de prise à l'aveugle »
+(mêmes tolérances, même délai), le refus de calibration hors de [0,85 ; 1,15],
+le poids qui chute, le filtre anti-fantôme et la détection de loin
+(`SATURATION_MIN`).

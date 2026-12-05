@@ -303,6 +303,23 @@ class ReglagesPrise:
     # jamais à autoriser : un carton vu droit n'efface aucune autre alerte.
     # Atteint (6° compris), le carton est reposé.
     rotation_vue_max_deg: float = 6.0
+    # Au port, l'alerte de la caméra arrête la base, toujours ; puis la rotation
+    # est revérifiée À L'ARRÊT : les lectures de la caméra (depuis le torse et
+    # la verticale) prises `arret_reverification_s` après l'alerte (la marche
+    # arrêtée, le torse revenu à sa posture debout), jusqu'à
+    # `duree_reverification_s` ; leur médiane encore au seuil, ou plus de
+    # lecture du tout : confirmée (port interrompu, reposé si une table est
+    # sous les mains) ; sinon le port reprend, sa marge rejugée base arrêtée.
+    # Un carton qui tourne encore à l'arrêt (trois lectures de suite qui
+    # montent, celle de l'alerte comprise, la dernière `croissance_rotation_deg`
+    # au-delà d'elle) : confirmée sans attendre. Les mains mesurées (rotation_max_deg)
+    # et le poids qui chute jugent pendant ce temps, comme toujours. Essai GPU
+    # du 4 décembre 2026, 19 h 59 : une seule lecture de la caméra, prise en
+    # marchant (+6,2°, le carton à 2,7° de la verticale, marge 3,27, mains à 1°
+    # près), terminait la mission.
+    arret_reverification_s: float = 0.6
+    duree_reverification_s: float = 1.5
+    croissance_rotation_deg: float = 1.0
     # La rotation vue se juge depuis la prise (MesuresBras.rotation) : l'angle
     # lu au levage tant que les mains mesurées ne sont pas montées de
     # `montee_reference_vue_m` depuis le serrage (l'objet encore posé sur la
@@ -599,6 +616,18 @@ class MesuresBras:
                   l'angle lu à la prise, l'objet encore posé
                   (ReglagesPrise.montee_reference_vue_m) : il juge la rotation
                   depuis la prise. None : pas de caméra pour cela.
+    rotation_verticale : () -> le même angle, du même dessus vu par la même
+                  caméra, compté depuis la VERTICALE (la gravité : centrale
+                  inertielle et articulations jusqu'à la caméra), ou None.
+                  Un carton qui pend entre les paumes (prise en pendule) y
+                  garde son angle quand le torse tangue à la marche ; un
+                  carton tenu sans glisser garde le sien depuis l'axe du
+                  torse : l'OS ne le juge tourné, depuis la prise, que s'il
+                  l'est dans les deux (essai GPU du 4 décembre 2026, 19 h 59 :
+                  le torse penché de 2,2° en arrière à la marche, le carton
+                  resté à 3,5° de la verticale, lu à +6,2° depuis l'axe du
+                  torse, transport interrompu). None : depuis l'axe du torse
+                  seul, comme avant.
     contact_main_m : où les mains de CE robot touchent, le long de la main,
                   depuis son repère (voir ReglagesPrise.contact_main_m, la
                   valeur du G1, prise si None).
@@ -615,6 +644,7 @@ class MesuresBras:
     commandables: Optional[Tuple[str, ...]] = None
     rotation: Optional[Callable[[], Optional[float]]] = None
     contact_main_m: Optional[float] = None
+    rotation_verticale: Optional[Callable[[], Optional[float]]] = None
 
 
 def efforts_valides(mesures: MesuresBras, joints: Iterable[str], age_max: float,
