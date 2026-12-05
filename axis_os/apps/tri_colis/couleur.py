@@ -72,10 +72,12 @@ def couleur_de(rgb: Tuple[float, float, float],
     return None
 
 
-def masque_couleur(rgb: np.ndarray, couleur: str) -> np.ndarray:
+def masque_couleur(rgb: np.ndarray, couleur: str,
+                   saturation_min: float = SATURATION_MIN) -> np.ndarray:
     """Pixels (H × W, booléens) de la couleur de tri `couleur`, d'une image
     H × W × 3 (octets rouge, vert, bleu) : la règle de couleur_de, pour toute
-    l'image d'un coup."""
+    l'image d'un coup. `saturation_min` : SATURATION_MIN par défaut, plus bas
+    là où les points sont déjà triés en 3D (le contrôle de près de la façade)."""
     x = np.asarray(rgb, dtype=float) / 255.0
     mx, mn = x.max(axis=-1), x.min(axis=-1)
     d = mx - mn
@@ -88,7 +90,7 @@ def masque_couleur(rgb: np.ndarray, couleur: str) -> np.ndarray:
     dans = np.zeros(mx.shape, dtype=bool)
     for a, b_ in TEINTES.get(couleur, ()):
         dans |= (h >= a) & (h < b_)
-    return dans & (s >= SATURATION_MIN) & (mx >= LUMINOSITE_MIN)
+    return dans & (s >= saturation_min) & (mx >= LUMINOSITE_MIN)
 
 
 def couleur_boite(data: bytes, largeur: int, hauteur: int,

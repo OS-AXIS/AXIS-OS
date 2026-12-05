@@ -609,6 +609,7 @@ def main():
                         garde = g_ if garde is None else min(garde, g_)
         return garde
 
+    vue_verticale = [None]          # rotation_tete : la vue depuis la verticale, au même pas
     mesures_bras = MesuresBras(
         ModeleBras(), lambda: {j: read_state().joint_pos[j] for j in chaine_bras}, efforts_bras,
         # Hauteur du bassin : cinématique des jambes et centrale inertielle.
@@ -624,6 +625,10 @@ def main():
         # Repère complet du bassin (il penche un peu en équilibre) : celui
         # de la cinématique, pour les cibles comme pour les mains mesurées.
         vers_bassin=vers_robot,
+        # Le dessus du carton tenu compté depuis la verticale : rotation_tete
+        # l'écrit en même temps que la rotation qui suit (le service les lit au
+        # même pas, celle-ci d'abord).
+        rotation_verticale=lambda: vue_verticale[0],
         # Rotation du carton tenu, vue par la caméra de profondeur de la tête
         # quand il est dans l'image (rotation_tete, plus bas).
         rotation=lambda: rotation_tete())
@@ -659,6 +664,7 @@ def main():
         (rotation_vue_ref). Essai GPU du 3 décembre 2026, 14 h 08 : le carton
         posé à plat se lisait déjà à +2,55° (bassin penché de 2,6° debout), et
         l'OS jugeait cet angle comme une rotation entre les paumes."""
+        vue_verticale[0] = None
         if manip.etat not in (Etat.LEVAGE, Etat.RAMENER, Etat.TENU) or manip.objet is None:
             return None
         try:
@@ -712,6 +718,9 @@ def main():
             dedans_ = np.all(np.abs(pts_b - c_b) <= np.array(
                 [o_.profondeur, o_.largeur, o_.hauteur]) / 2.0 + 0.03, axis=1) \
                 & (pts_b[:, 2] > c_b[2])
+            # Depuis la verticale (MesuresBras.rotation_verticale) : ces points,
+            # dans le repère redressé (le cap seul, la gravité en z).
+            vue_verticale[0] = rotation_dessus(pts_b[dedans_], g_ - d_)
             pts_b, g_, d_ = pts_b @ r_t, r_t.T @ g_, r_t.T @ d_      # repère du torse
             return rotation_dessus(pts_b[dedans_], g_ - d_)
         except Exception:                           # noqa: BLE001 — vue en panne : sans elle
@@ -1417,7 +1426,10 @@ def main():
                           # robot (penche_carton), et le bassin par rapport à la
                           # verticale, la référence de la rotation vue par l'OS.
                           "carton_tangage_ligne_deg", "carton_roulis_avant_deg",
-                          "bassin_tangage_deg", "bassin_roulis_deg", "rotation_vue_ref_deg"])
+                          "bassin_tangage_deg", "bassin_roulis_deg", "rotation_vue_ref_deg",
+                          # Essai GPU du 4 décembre 2026, 19 h 59 : la rotation vue
+                          # depuis la verticale (MesuresBras.rotation_verticale).
+                          "rotation_vue_verticale_deg"])
     pas_releve = [0]
     suivi_port = {"actif": False}
 
@@ -1483,7 +1495,8 @@ def main():
         # Axes du robot (penche_carton), le bassin par rapport à la verticale,
         # la référence de la rotation vue (OS).
         pe_ = penche_carton(c_)[0][:2] if c_ is not None else (None, None)
-        axes_ = (pe_[1], pe_[0], *bassin_vertical(), rel_.get("rotation_vue_ref"))
+        axes_ = (pe_[1], pe_[0], *bassin_vertical(), rel_.get("rotation_vue_ref"),
+                 rel_.get("rotation_vue_verticale"))
 
         def f3(v):
             return "" if v is None else f"{v:.3f}"

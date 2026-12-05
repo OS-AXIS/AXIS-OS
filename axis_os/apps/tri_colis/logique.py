@@ -174,8 +174,10 @@ class TriColis:
     Cycle normal : REVENIR (au poste de prise) -> CHERCHER -> ACCOSTER ->
     PRENDRE -> LIVRER -> POSER -> REVENIR. Autres états : ATTENDRE (rien à
     trier), PAUSE (poste de prise inaccessible), RAMENER (poste de dépose
-    inaccessible, le colis revient au poste de prise), puis les états
-    finaux FIN (mission terminée) et ARRET (intervention requise)."""
+    inaccessible, le colis revient au poste de prise), REPOSER (rotation
+    confirmée au port : le colis reposé là où il a été pris, puis signalé),
+    puis les états finaux FIN (mission terminée) et ARRET (intervention
+    requise)."""
 
     def __init__(self, robot: Robot, cfg: ConfigTri):
         self.robot, self.cfg = robot, cfg
@@ -198,6 +200,7 @@ class TriColis:
         # Prises ratées par colis (position, couleur, essais) : un colis
         # garde son compte même si le robot en a pris un autre entre-temps.
         self._prises_ratees: List[Tuple[Tuple[float, float, float], str, int]] = []
+        self._raison_repose = ""        # REPOSER : la rotation confirmée au port
         self._essais_nav = 0
         self._essais_pose = 0
         # Positions des accostages ratés, pour compter les échecs au même
@@ -250,6 +253,24 @@ class TriColis:
                              "au repos, arrêt propre, intervention requise")
                 self.robot.reinitialiser_manipulation()
                 self._aller("REPOS")
+                return
+            raison = getattr(self.robot, "raison_manipulation", lambda: "")()
+            if "confirmé à l'arrêt" in raison and hasattr(self.robot, "reposer_colis"):
+                # Rotation revérifiée base arrêtée, et confirmée : jamais de marche
+                # avec. Reposé là où il a été pris, si le robot y est encore (repose
+                # sûre), puis ce colis seul abandonné et signalé : la mission
+                # continue. Sinon, aucune table sous les mains : tenu, arrêt propre.
+                ok, pourquoi = self.robot.reposer_colis()
+                if ok:
+                    self._raison_repose = raison
+                    self._log(f"colis {self.colis.couleur} : {raison} — repose sûre, là où il "
+                              f"a été pris")
+                    self._aller("REPOSER")
+                    return
+                self._alerte(f"colis {self.colis.couleur} : {raison} ; {pourquoi} — arrêt "
+                             f"propre, intervention requise")
+                self.termine = True
+                self._aller("ARRET")
                 return
             # Le colis en main n'est plus tenu comme il faut (penché malgré
             # la correction) : on ne marche pas avec, on appelle un humain.
@@ -560,6 +581,23 @@ class TriColis:
         self._alerte("retour impossible — colis déposé sur place")
         self.destination = None
         self._aller("POSER")
+
+    def _etat_reposer(self) -> None:
+        """Rotation confirmée au port : le colis reposé là où il a été pris
+        (repose sûre). Mains vides : ce colis abandonné et signalé, la mission
+        continue ; repose pas finie : arrêt propre."""
+        etat = self.robot.manipulation()
+        if etat == "LIBRE":
+            self.destination = None
+            self._abandonner_colis(f"reposé là où il a été pris, rotation confirmée au port "
+                                   f"({self._raison_repose})")
+        elif etat == "ECHEC" or self._temps_etat > self.cfg.delai_manip_s:
+            raison = getattr(self.robot, "raison_manipulation", lambda: "")()
+            self._alerte(f"repose du colis {self.colis.couleur} non confirmée"
+                         + (f" ({raison})" if raison else "") + " — arrêt propre, intervention "
+                         "requise")
+            self.termine = True
+            self._aller("ARRET")
 
     def _etat_poser(self) -> None:
         if self._entree:
