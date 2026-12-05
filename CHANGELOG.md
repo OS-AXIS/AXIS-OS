@@ -10,6 +10,34 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### Essai GPU du 4 décembre 2026, 19 h 59 : rotation vue depuis la verticale, alerte revérifiée à l'arrêt, contrôle de près des cartons pâles, insertion centrée
+
+Détail dans docs/validation_port_carton.md, §22.
+- `MesuresBras.rotation_verticale` : le dessus du carton tenu compté depuis la
+  verticale ; le carton n'est jugé tourné depuis la prise que s'il l'est
+  depuis l'axe du torse ET depuis la verticale (sans cette lecture : le torse
+  seul, comme avant). `ManipulationService.rotation_vue_verticale`,
+  `rotation_vue_verticale_ref`, au relevé de fermeture.
+- Au port, l'alerte de la caméra revérifiée à l'arrêt (`ReglagesPrise` :
+  `arret_reverification_s`, `duree_reverification_s`,
+  `croissance_rotation_deg`) : base arrêtée, puis confirmée (port interrompu,
+  « confirmé à l'arrêt ») ou non (le port reprend, sa marge rejugée base
+  arrêtée).
+- `ManipulationService.poser(..., sur_sa_table=True)` : sans plateau, reposé
+  seulement là où il a été pris, refusé ailleurs (l'objet tenu). Les mains vides
+  (LIBRE), `penche` et `a_reposer` reviennent à faux.
+- App de tri : rotation confirmée au port, état REPOSER (repose sûre, ce colis
+  abandonné et signalé, la mission continue ; sinon arrêt propre) ;
+  `FacadeServices.reposer_colis()`.
+- `couleur.masque_couleur(..., saturation_min=)` ;
+  `ConfigFacade.saturation_controle_min` (0,15) pour le contrôle de près.
+- Insertion : pose de prise comptée le long du cap mesuré à la pose d'attente ;
+  `presaisir(objet)` rouvre les bras déjà ouverts (PRET) pour le carton revu,
+  ce dont les mains mesurées restent en deçà ajouté ;
+  `ManipulationService.milieu_paumes` ; `ouverture_presaisie(..., retenue=)`.
+- Banc T1 : la rotation vue depuis la verticale (`rotation_verticale`), au
+  relevé (`rotation_vue_verticale_deg`).
+
 ### Essai GPU du 4 décembre 2026 : le carton revu de près sans détecteur, abandon signalé, installateur
 
 Détail dans docs/validation_port_carton.md, §21.
