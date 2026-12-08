@@ -560,6 +560,8 @@ class ManipulationService(IService):
     # gauche se referme quand son roulis diminue, le droit quand il croît).
     _ROULIS = {"left": "left_shoulder_roll_joint", "right": "right_shoulder_roll_joint"}
     _FERME = {"left": -1.0, "right": 1.0}
+    # Les états où l'objet est entre les mains (vitesse_max_marche).
+    _TIENT = (Etat.LEVAGE, Etat.RAMENER, Etat.TENU, Etat.MONTEE, Etat.DESCENTE, Etat.POSE)
     # Toutes les articulations d'un bras (épaule 3, coude, poignet 3) : la
     # force à la main s'estime sur toutes celles dont le robot mesure le couple.
     _BRAS_COTE = {c: tuple(f"{c}_{a}" for a in (
@@ -5405,6 +5407,12 @@ class ManipulationService(IService):
         a fait rouler le carton de 8° entre les mains, port interrompu."""
         return (self.etat is Etat.TENU and self._t_attente_marge is not None
                 and not self._port_interrompu and self.couples_fiables is not False)
+
+    def vitesse_max_marche(self) -> Optional[float]:
+        """Vitesse de la base (m/s) au plus tant qu'un objet est tenu entre les
+        mains (ReglagesPrise.vitesse_port_max_m_s) ; None sinon. À brancher sur
+        la locomotion (LocomotionService.plafond_marche)."""
+        return self.r.vitesse_port_max_m_s if self.etat in self._TIENT else None
 
     @property
     def port_pret(self) -> bool:

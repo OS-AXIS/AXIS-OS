@@ -532,6 +532,16 @@ class ReglagesPrise:
     vitesse_poussee_pleine_m_s: float = 0.30
     erreur_cg_prof_m: float = 0.008
     erreur_cg_haut_m: float = 0.03
+    # La base, un objet tenu entre les mains, au plus à vitesse_port_max_m_s
+    # (ManipulationService.vitesse_max_marche, que l'assemblage branche sur
+    # la locomotion : LocomotionService.plafond_marche ; le banc T1 le fait) ;
+    # les autres déplacements gardent leur vitesse. Essai GPU du 8 décembre
+    # 2026, 13 h 25 : le serrage ne peut retenir le basculement que la marche
+    # excite (plus haut) ; à 0,15 m/s, le carton de cet essai glisse de
+    # 0,19°/s entre les paumes au lieu de 1,2 à 0,30 m/s, celui du 5 décembre,
+    # 16 h 16, de 0,02 (robot simulé recalé, docs/validation_port_carton.md
+    # §25.3).
+    vitesse_port_max_m_s: float = 0.15
     # Au port, les mains gardent leur serrage : la consigne desserrée par un
     # plafond est rendue dès que les bras le permettent ; si les mains
     # mesurées s'écartent de plus de ecart_face_port_m de leur place au

@@ -270,6 +270,14 @@ class LocomotionService(IService):
                             (ThermalService, axis_os/services/health/
                             thermal.py) : la vitesse est multipliée par ce
                             facteur quand le robot chauffe.
+
+        Attribut plafond_marche (None par défaut) : fonction qui rend la
+        vitesse de translation au plus (m/s), ou None pour aucune ; branchée
+        par l'assemblage, par exemple sur ManipulationService.
+        vitesse_max_marche (un objet tenu entre les mains, le port), après
+        la construction des deux services. Appliquée après les zones, la
+        direction et la rotation gardées ; un plafond illisible (erreur, non
+        fini) arrête la base.
         """
         self._adapter = adapter
         self._read_state = read_state
@@ -279,6 +287,7 @@ class LocomotionService(IService):
         self._gardien = gardien
         self._zones = zones
         self._thermique = thermique
+        self.plafond_marche: Optional[Callable[[], Optional[float]]] = None
         self.bornes_posture = bornes_posture
         # Posture : consigne retenue et consigne en cours, (tangage du torse
         # en rad, abaissement du bassin en m) ; la seconde va vers la
@@ -301,7 +310,7 @@ class LocomotionService(IService):
         # (falls), consignes non finies refusées (non_finies).
         self.stats = {"ticks": 0, "stale": 0, "clamped": 0,
                       "refused": 0, "falls": 0, "non_finies": 0,
-                      "attentes_physique": 0}
+                      "attentes_physique": 0, "plafonnees_marche": 0}
         # Pas de physique au premier tick après start() (simulation) ; None
         # une fois la physique avancée : à partir de là, chaque état compte.
         self._pas_depart: Optional[int] = None
@@ -639,6 +648,22 @@ class LocomotionService(IService):
             twist = Twist(math.copysign(min(abs(vz.vx), abs(twist.vx)), twist.vx),
                           math.copysign(min(abs(vz.vy), abs(twist.vy)), twist.vy),
                           math.copysign(min(abs(vz.wz), abs(twist.wz)), twist.wz))
+        if self.plafond_marche is not None and not twist.is_zero:
+            try:
+                p = self.plafond_marche()
+                p = None if p is None else float(p)
+            except Exception:                  # noqa: BLE001 — dans le doute, arrêt
+                p = math.nan
+            vt = math.hypot(twist.vx, twist.vy)
+            if p is not None and not math.isfinite(p):
+                twist = Twist()                    # plafond illisible : arrêt
+                self.stats["plafonnees_marche"] += 1
+            elif p is not None and vt > max(0.0, p):
+                # La translation ramenée au plafond, sa direction gardée ; la
+                # rotation sur place, inchangée.
+                k = max(0.0, p) / vt
+                twist = Twist(twist.vx * k, twist.vy * k, twist.wz)
+                self.stats["plafonnees_marche"] += 1
         if self._thermique is not None and not twist.is_zero:
             try:
                 f = float(self._thermique.facteur_marche())
