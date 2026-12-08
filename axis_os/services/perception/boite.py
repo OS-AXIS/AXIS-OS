@@ -282,25 +282,37 @@ def points_du_masque(depth: np.ndarray, intrinsics, rotation: np.ndarray, transl
 def rotation_dessus(points: np.ndarray, axe: np.ndarray, haut: np.ndarray = HAUT,
                     seuil_m: float = 0.006, iterations: int = 150, graine: int = 0,
                     min_points: int = 30, inclinaison_max_deg: float = 60.0,
-                    residu_max_m: float = 0.003) -> Optional[float]:
+                    residu_max_m: float = 0.003, ecart_axe_deg: float = 20.0,
+                    etendue_min_m: float = 0.008,
+                    rognes_m: Sequence[float] = (0.003, 0.002)) -> Optional[float]:
     """Rotation (degrés) d'un carton tenu autour de l'axe horizontal `axe`
-    (la ligne qui joint les mains), d'après les points vus de son dessus :
-    le plan qui en porte le plus (RANSAC à trois points, normale à moins de
-    `inclinaison_max_deg` de la verticale), sa normale ramenée dans le plan
-    perpendiculaire à `axe`, et son angle avec la verticale ; positif dans
-    le sens direct autour de `axe`. None : trop peu de points, aucun plan,
-    ou un plan flou (écart type des points au plan au-delà de
-    `residu_max_m`) : un dessus vu en partie ne donne une pente que nette.
-    Contrairement à plan_ransac, le plan n'est pas supposé horizontal : c'est
-    justement sa pente que l'on cherche (essai GPU du 5 novembre 2026 : le
-    carton levé a pivoté autour de la ligne des mains)."""
+    (la ligne qui joint les mains), d'après la face que la caméra en voit le
+    mieux : son dessus, ou la face tournée vers elle quand le carton est
+    monté près de la hauteur des yeux. Le carton est rigide : toutes ses faces
+    perpendiculaires à la ligne des mains tournent du même angle autour
+    d'elle ; leur normale, ramenée au quart de tour, le donne (positif dans le
+    sens direct autour de `axe`, 0 le dessus horizontal).
+    Le plan qui porte le plus de points parmi ceux dont la normale est
+    perpendiculaire à `axe` à `ecart_axe_deg` près (RANSAC à trois points),
+    puis affiné sur ses seuls points (`rognes_m`, jamais sous 2,5 fois son
+    bruit : les points de l'arête, sur l'autre face, n'y comptent plus). None :
+    trop peu de points, aucun plan, un plan flou (écart type des points au
+    plan au-delà de `residu_max_m`), une bande plutôt qu'une face (moins de
+    `etendue_min_m` d'écart type dans sa seconde direction), ou un angle
+    au-delà de `inclinaison_max_deg` : un dessus vu en partie ne donne une
+    pente que nette.
+    Essai GPU du 5 décembre 2026, 16 h 16 : le carton monté au-dessus du
+    plateau, mains avancées, la caméra en voyait le dessus sous 10° (33° au
+    port), presque de profil ; le plan, cherché sur le seul dessus, prenait la
+    face tournée vers elle avec le bord du dessus : -72 à -76° pour +9°. Essai du
+    5 novembre 2026 : le carton levé a pivoté autour de la ligne des mains."""
     pts = np.asarray(points, dtype=float).reshape(-1, 3)
     if len(pts) < min_points:
         return None
     a = np.asarray(axe, dtype=float)
     a = a / max(1e-9, float(np.linalg.norm(a)))
     rng = np.random.default_rng(graine)
-    cos_max = math.cos(math.radians(inclinaison_max_deg))
+    sin_max = math.sin(math.radians(ecart_axe_deg))
     meilleur = None
     for _ in range(iterations):
         p0, p1, p2 = pts[rng.choice(len(pts), 3, replace=False)]
@@ -308,7 +320,7 @@ def rotation_dessus(points: np.ndarray, axe: np.ndarray, haut: np.ndarray = HAUT
         if float(np.linalg.norm(n)) < 1e-9:
             continue
         n = n / np.linalg.norm(n)
-        if abs(float(n @ haut)) < cos_max:
+        if abs(float(n @ a)) > sin_max:
             continue
         dedans = np.abs((pts - p0) @ n) < seuil_m
         if meilleur is None or dedans.sum() > meilleur.sum():
@@ -316,12 +328,22 @@ def rotation_dessus(points: np.ndarray, axe: np.ndarray, haut: np.ndarray = HAUT
     if meilleur is None or meilleur.sum() < min_points // 2:
         return None
     q = pts[meilleur]
-    _, sv, vt = np.linalg.svd(q - q.mean(axis=0), full_matrices=False)
-    if sv[2] / math.sqrt(len(q)) > residu_max_m:
+    centre = q.mean(axis=0)
+    _, sv, vt = np.linalg.svd(q - centre, full_matrices=False)
+    for rogne in rognes_m:
+        bruit = sv[2] / math.sqrt(len(q))
+        q = q[np.abs((q - centre) @ vt[2]) < max(rogne, 2.5 * bruit)]
+        if len(q) < min_points // 2:
+            return None
+        centre = q.mean(axis=0)
+        _, sv, vt = np.linalg.svd(q - centre, full_matrices=False)
+    if sv[2] / math.sqrt(len(q)) > residu_max_m or sv[1] / math.sqrt(len(q)) < etendue_min_m:
         return None
-    n = vt[2] if vt[2] @ haut > 0 else -vt[2]
+    n = vt[2]
+    if abs(float(n @ a)) > sin_max:
+        return None
     n = n - float(n @ a) * a                     # dans le plan perpendiculaire à l'axe
-    if float(np.linalg.norm(n)) < 1e-9:
-        return None
     n = n / np.linalg.norm(n)
-    return math.degrees(math.atan2(float(np.cross(haut, n) @ a), float(haut @ n)))
+    angle = math.degrees(math.atan2(float(np.cross(haut, n) @ a), float(haut @ n)))
+    angle = (angle + 45.0) % 90.0 - 45.0         # la face vue, ramenée au quart de tour
+    return None if abs(angle) > inclinaison_max_deg else angle

@@ -664,6 +664,12 @@ class ManipulationService(IService):
         self.rotation_vue_verticale: Optional[float] = None
         self.rotation_vue_verticale_ref: Optional[float] = None
         self._lectures_ref_vue_v: list = []
+        # Les lectures cohérentes de la caméra (instant, torse, verticale, mains),
+        # les sauts écartés qui feraient un nouveau niveau, et le compte des
+        # lectures écartées pendant cette prise (_garder_vue_coherente).
+        self._vues_coherentes: deque = deque()
+        self._vues_suspectes: list = []
+        self._vues_ecartees = 0
         # Au port, l'alerte de la caméra revérifiée à l'arrêt (_reverifier_rotation) ;
         # le port repris après une alerte non confirmée (sa marge rejugée).
         self._reverif: Optional[dict] = None
@@ -1020,7 +1026,7 @@ class ManipulationService(IService):
                 f"écarts consigne-mesure : " + ", ".join(f"{j} {e:+.3f} rad" for e, j in ecarts))
 
     _PHASES_RELEVE = (Etat.FERMETURE, Etat.SERRAGE, Etat.LEVAGE, Etat.RAMENER, Etat.TENU,
-                      Etat.REPOSE)
+                      Etat.REPOSE, Etat.MONTEE)
 
     def releve_fermeture(self) -> Optional[dict]:
         """De la fermeture au port, objet tenu (None sinon), pour les relevés
@@ -2466,6 +2472,12 @@ class ManipulationService(IService):
         """Le port s'arrête pour de bon, le carton tenu : la façade arrête la
         base et le signale (penche, a_reposer)."""
         self.stats["port_interrompu"] = self.stats.get("port_interrompu", 0) + 1
+        rd, self._redressement = getattr(self, "_redressement", None), None
+        if rd is not None and rd.get("phase") == "geste":
+            # Plus aucun pas du geste (_surveiller_port ne l'appelle plus) : les
+            # mains restent où il les a menées, le serrage avec elles.
+            self._noter(f"port : redressement arrêté en plein geste, les mains tournées de "
+                        f"{rd['fait']:+.1f}° sur {rd['angle']:+.1f}°, gardées là, carton serré")
         self._port_interrompu = True
         self.penche = self.a_reposer = True
         self.raison = f"{raison} : à reposer"
@@ -3539,8 +3551,7 @@ class ManipulationService(IService):
                 self._t_resserrage, self._resserrage_marge = None, False
                 self._depart_resserrage = False
                 self._repartir_foulee()
-                self.penche = self.inclinaison is not None \
-                    and self.inclinaison > r.inclinaison_max_deg
+                self.penche = self._arret_pour_le_carton()
                 self.stats["reprises_aux_plafonds"] = \
                     self.stats.get("reprises_aux_plafonds", 0) + 1
                 self._noter("port : serrage retrouvé (" + (
@@ -3596,7 +3607,7 @@ class ManipulationService(IService):
             self._t_resserrage, self._resserrage_marge = None, False
             self._depart_resserrage = False
             self._repartir_foulee()
-            self.penche = self.inclinaison is not None and self.inclinaison > r.inclinaison_max_deg
+            self.penche = self._arret_pour_le_carton()
             self._noter("port : serrage retrouvé" + (
                 f" (marge de frottement {marge:.2f}, {sur}, au-dessus de {seuil:g})"
                 if marge is not None else "") + ", la marche peut reprendre")
@@ -3644,6 +3655,13 @@ class ManipulationService(IService):
             self._garder_borne(cote)
         self._ecrire_q(q)
         self._q_tenu = dict(q)
+
+    def _arret_pour_le_carton(self) -> bool:
+        """Le serrage retrouvé : la base reste-t-elle arrêtée pour autre chose ?
+        L'objet penché, ou un redressement ou une revérification de la rotation
+        en cours (leur fin la fait repartir : _reprendre_port)."""
+        return (self.inclinaison is not None and self.inclinaison > self.r.inclinaison_max_deg) \
+            or self._redressement is not None or self._reverif is not None
 
     def _repartir_foulee(self) -> None:
         """La base repart : la foulée repart des filtre_force × 3 dernières
@@ -3755,6 +3773,7 @@ class ManipulationService(IService):
         self.rotation_vue = None if brute is None else brute - (self.rotation_vue_ref or 0.0)
         self.rotation_vue_verticale = None if brute_v is None else \
             brute_v - (self.rotation_vue_verticale_ref or 0.0)
+        self._garder_vue_coherente()
         seuil_vue = min(r.rotation_max_deg, r.rotation_vue_max_deg)
         # Tourné depuis l'axe du torse ET depuis la verticale (MesuresBras,
         # rotation_verticale) : le torse qui tangue à la marche sous un carton
@@ -3774,6 +3793,78 @@ class ManipulationService(IService):
             # Poids de référence du port : le plus grand porté depuis le levage.
             self._poids_ref = max(self._poids_ref or 0.0, self.charge[0])
         return ""
+
+    def _garder_vue_coherente(self) -> None:
+        """La lecture de la caméra de ce pas (rotation_vue, rotation_vue_verticale)
+        au saut impossible pour un carton tenu est écartée, les deux remises à
+        None : plus de saut_vue_max_deg depuis la médiane des lectures
+        cohérentes de la dernière seconde, les mains mesurées n'ayant pas tourné
+        de la moitié autant, le poids lu à ecart_poids_saut près du pesé
+        (ReglagesPrise). Un nouveau niveau qui dure (lu depuis
+        duree_nouveau_niveau_s sans lecture cohérente entre-temps, à
+        ecart_nouveau_niveau_deg près) est repris."""
+        if not hasattr(self, "_vues_coherentes") or not hasattr(self, "_horloge"):
+            return                  # service sans état ni horloge (rejeux de relevés)
+        r = self.r
+        v, w = self.rotation_vue, self.rotation_vue_verticale
+        if v is None and w is None:
+            return
+        t = self._horloge()
+        mains = (self.rotation_port or (0.0, 0.0, 0.0))[1]
+        ok = self._vues_coherentes
+        while len(ok) > 1 and t - ok[0][0] > 1.0:
+            ok.popleft()
+        saut, ref = 0.0, None
+        for k, x in ((1, v), (2, w)):
+            lus = [e[k] for e in ok if e[k] is not None]
+            if x is not None and lus:
+                m = float(np.median(lus))
+                if abs(x - m) > saut:
+                    saut, ref = abs(x - m), m
+        if saut > r.saut_vue_max_deg:
+            mains0 = float(np.median([e[3] for e in ok]))
+            pese, charge = self.poids_carton, self.charge
+            poids_tenu = not pese or charge is None or \
+                abs(float(charge[0]) - pese) <= r.ecart_poids_saut * pese
+            if abs(mains - mains0) < saut / 2.0 and poids_tenu:
+                susp = self._vues_suspectes
+                susp.append((t, v, w, mains))
+
+                def etendue(k):
+                    lus = [e[k] for e in susp if e[k] is not None]
+                    return max(lus) - min(lus) if lus else 0.0
+                # Les plus récentes seules, à ecart_nouveau_niveau_deg près : le niveau
+                # que la caméra lit maintenant (une image lue à plusieurs pas compte
+                # par sa durée, jamais par son nombre).
+                while len(susp) > 1 and max(etendue(1), etendue(2)) > r.ecart_nouveau_niveau_deg:
+                    susp.pop(0)
+                if t - susp[0][0] >= r.duree_nouveau_niveau_s:
+                    # Il y reste : un carton qui a vraiment tourné d'un coup.
+                    self.stats["vue_nouveaux_niveaux"] = \
+                        self.stats.get("vue_nouveaux_niveaux", 0) + 1
+                    self._noter(f"caméra : nouveau niveau, lu {t - susp[0][0]:.1f} s de suite à "
+                                f"{r.ecart_nouveau_niveau_deg:g}° près (de {ref:+.1f}° à "
+                                + (f"{v:+.1f}°" if v is not None else f"{w:+.1f}° depuis la "
+                                   "verticale") + ") : repris")
+                    ok.clear()
+                    ok.extend(susp)
+                    susp.clear()
+                    return
+                self._vues_ecartees += 1
+                self.stats["lectures_vue_ecartees"] = \
+                    self.stats.get("lectures_vue_ecartees", 0) + 1
+                if self._vues_ecartees == 1:
+                    lu = ", ".join(f"{x:+.1f}° depuis {d}" for x, d in
+                                   ((v, "l'axe du torse"), (w, "la verticale")) if x is not None)
+                    self._noter(f"caméra : lecture écartée ({lu}, pour {ref:+.1f}° la seconde "
+                                f"d'avant) : un carton tenu ne tourne pas de {saut:.0f}° d'un "
+                                f"coup, les mains à {abs(mains - mains0):.1f}° près, le poids "
+                                f"tenu ; ni alerte, ni confirmation (au plus "
+                                f"{r.saut_vue_max_deg:g}°)")
+                self.rotation_vue = self.rotation_vue_verticale = None
+                return
+        self._vues_suspectes.clear()
+        ok.append((t, v, w, mains))
 
     def _verifier_mains_vides(self) -> None:
         """Port interrompu : le carton s'est-il échappé ? Sur
@@ -3882,6 +3973,7 @@ class ManipulationService(IService):
             if not vue:
                 return ""
             self._reverif = {"t0": t, "raison": vue, "lue": abs(self.rotation_vue or 0.0),
+                             "signe": math.copysign(1.0, self.rotation_vue or 0.0),
                              "lus": [(t, self.rotation_vue, self.rotation_vue_verticale)],
                              "poids": []}
             self.penche = True
@@ -3901,10 +3993,13 @@ class ManipulationService(IService):
                  + (f", {pese:.1f} pesés" if pese else "") if rv["poids"] else "poids non lu")
         mains = f"mains tournées de {self.rotation_port_max:.1f}° au plus depuis le début du port"
         # Il tourne encore : trois lectures de suite qui montent, celle de l'alerte
-        # comprise, la dernière au moins croissance_rotation_deg au-delà d'elle
-        # (le bruit de la vue à la marche, ±1°, monte rarement trois fois de suite).
-        derniers = [abs(v) for _, v, _ in rv["lus"] if v is not None][-3:]
-        if len(derniers) == 3 and derniers[0] < derniers[1] < derniers[2] \
+        # comprise, toutes dans son sens, la dernière au moins
+        # croissance_rotation_deg au-delà d'elle (le bruit de la vue à la marche,
+        # ±1°, monte rarement trois fois de suite).
+        derniers = [v for _, v, _ in rv["lus"] if v is not None][-3:]
+        dans_son_sens = len(derniers) == 3 and all(v * rv["signe"] > 0.0 for v in derniers)
+        derniers = [abs(v) for v in derniers]
+        if dans_son_sens and derniers[0] < derniers[1] < derniers[2] \
                 and derniers[2] >= rv["lue"] + r.croissance_rotation_deg:
             self._reverif = None
             return (f"{rv['raison']} ; confirmé à l'arrêt : il tourne encore, base arrêtée "
@@ -4004,8 +4099,11 @@ class ManipulationService(IService):
             if abs(med) < seuil_r or (
                     med_v is not None and (abs(med_v) < seuil_r or med * med_v < 0.0)):
                 return ""
-            if r.redressement_max_deg + math.copysign(1.0, med) * self._redresse_deg < 0.5:
-                return ""                       # les paumes déjà au bout : l'alerte veille
+            if r.redressement_max_deg + math.copysign(1.0, med) * self._redresse_deg \
+                    < abs(med) - r.redressee_deg:
+                # Les paumes n'ont plus de quoi le redresser (essai du 5/12, 16 h 16 :
+                # 0,8° pour un carton à 4,7°, un geste manqué d'avance) : l'alerte veille.
+                return ""
             self._redressement = {"phase": "arret", "t0": t, "lus": []}
             self.penche = True
             self.stats["redressements_demandes"] = self.stats.get("redressements_demandes", 0) + 1
@@ -4057,7 +4155,7 @@ class ManipulationService(IService):
             contraires = med_v is not None and med * med_v < 0.0
             revenu = abs(med) <= r.redressee_deg or contraires or (
                 med_v is not None and abs(med_v) <= r.redressee_deg)
-            if revenu or reste < 0.5:
+            if revenu or reste < abs(vise) - r.redressee_deg:
                 if revenu:
                     # Revenu à l'arrêt (la marche le balançait) : rien à redresser ; le
                     # prochain arrêt pour lui, 1° plus loin seulement (pas d'arrêts en série).
@@ -4066,7 +4164,8 @@ class ManipulationService(IService):
                     "les deux lectures en sens contraire" if contraires else
                     f"à {r.redressee_deg:g}° près à l'arrêt" if revenu else
                     f"les paumes déjà à {self._redresse_deg:+.1f}° de leur pose du début du "
-                    f"port (au plus {r.redressement_max_deg:g}°)") + " — le port reprend")
+                    f"port (au plus {r.redressement_max_deg:g}°), il en faudrait "
+                    f"{abs(vise):.1f}") + " — le port reprend, l'alerte veille")
                 self._redressement = None
                 self._reprendre_port(t)
                 return ""
@@ -4081,7 +4180,12 @@ class ManipulationService(IService):
             # tient, suit les paumes sans à-coup.
             f = min(1.0, (t - rd["t_geste"]) / rd["duree"])
             vise = rd["angle"] * 0.5 * (1.0 - math.cos(math.pi * f))
-            if self._tourner_pose_port(vise - rd["fait"]):
+            if self._t_resserrage is not None:
+                # Les mains écartées de leur serrage, ou la marge de frottement trop
+                # basse (_garder_serrage) : le geste s'arrête là, le resserrage d'abord.
+                f = 1.0
+                rd["serrage"] = True
+            elif self._tourner_pose_port(vise - rd["fait"]):
                 rd["fait"] = vise
             else:
                 f = 1.0                       # un bras n'y arrive pas : on s'arrête là
@@ -4112,6 +4216,8 @@ class ManipulationService(IService):
             self._noter(f"port : redressement manqué ({rd['avant']:+.1f}° → {vu}, mains tournées "
                         f"de {rd['fait']:+.1f}°"
                         + (", un bras n'allait pas plus loin" if rd.get("bras") else "")
+                        + (", arrêtées en plein geste pour le resserrage" if rd.get("serrage")
+                           else "")
                         + f") — plus de redressement pendant ce port ; le port reprend, sa marge "
                         f"rejugée base arrêtée, l'alerte à {r.rotation_vue_max_deg:g}° veille")
         self._redressement = None
@@ -4259,6 +4365,25 @@ class ManipulationService(IService):
                 # Carton monté au-dessus du plateau : toujours porté, surveillé ;
                 # tourné de plus de rotation_max_deg, le geste s'arrête là, tenu.
                 self._surveiller_mains_port(corriger=False)
+                if not self._port_interrompu:
+                    # La caméra aussi (essai GPU du 5 décembre 2026, 16 h 16 : le carton
+                    # y a tourné de +2,2 à +8,5° depuis la prise sans qu'elle soit lue) :
+                    # vu tourné de rotation_max_deg, depuis le torse et la verticale
+                    # (lectures cohérentes), le geste s'arrête là, tenu, et l'alerte se
+                    # revérifie à l'arrêt, au port ; en deçà, elle se juge dès la montée
+                    # finie, devant le plateau.
+                    self._surveiller_rotation(None)
+                    v, w = self.rotation_vue, self.rotation_vue_verticale
+                    if v is not None and abs(v) >= self.r.rotation_max_deg \
+                            and (w is None or abs(w) >= self.r.rotation_max_deg):
+                        self.stats["montees_arretees_vue"] = \
+                            self.stats.get("montees_arretees_vue", 0) + 1
+                        self._noter(f"montée arrêtée : carton vu tourné de {v:+.1f}° depuis la "
+                                    f"prise (au plus {self.r.rotation_max_deg:g}°) — tenu là, "
+                                    f"la rotation revérifiée à l'arrêt")
+                        self._t_phase = None
+                        self.etat = Etat.TENU
+                        return True
                 if self._port_interrompu:
                     self._t_phase = None
                     self.etat = Etat.TENU
