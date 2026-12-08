@@ -3354,3 +3354,30 @@ l'aveugle », le refus de calibration hors de [0,85 ; 1,15], le poids qui chute,
 les tolérances de la ligne des mains à la prise (`rayon_contact_main_m`, trois
 fois optimiste d'après ces essais : à revoir à part, car le corriger refuserait
 toutes les prises en pendule).
+
+## 26. La base à 0,15 m/s pendant le port
+
+Décision du 8 décembre 2026, après l'essai de 13 h 25 (§25.3) : la vitesse de
+marche proposée, appliquée au port seulement. `ReglagesPrise.vitesse_port_max_m_s`
+(0,15 m/s) est rendu par `ManipulationService.vitesse_max_marche` tant qu'un
+objet est entre les mains (levage, retour, port, montée, descente, pose ; None
+sinon), et appliqué par `LocomotionService.plafond_marche` : toute consigne,
+d'où qu'elle vienne (navigation, accostage, app), y voit sa translation ramenée
+au plafond, sa direction et la rotation sur place gardées ; un plafond
+illisible arrête la base. Le banc GPU T1 le branche
+(`sim/validation/test_isaac_t1_tri_usine.py`). Le robot simulé léger ne le
+branche pas de lui-même : ses tests de port marchent à 0,30 m/s, inchangés ; un
+test le branche en une ligne, comme le banc.
+
+`test_port_vitesse`, le rejeu de l'essai de 13 h 25 (mêmes contacts, même
+modèle, même verticale que `test_rejeu_1325_complet`), la navigation à
+0,37 m/s comme à l'essai : vers la table de prise, mains vides, 0,33 m/s ; le
+port à 0,15 m/s au plus, 52 s jusqu'au poste A (39 s à 0,37 m/s) ; un
+redressement, 3,5° au plus en marchant (deux et 4,4° à 0,37 m/s), ni alerte ni
+port interrompu ; posé sur le plateau du poste A ; les mains vides, la base
+repart à 0,37 m/s.
+
+Le prix : une douzaine de secondes de plus par carton sur ce trajet. Le délai de
+navigation de l'app (`delai_nav_s`, 90 s) couvre 13 m de port à cette vitesse.
+Pas plafonnée : la rotation sur place ; à l'essai, le demi-tour de 129 à 131 s
+(36°/s) a fait glisser le carton de 1,75° : à surveiller au prochain essai.

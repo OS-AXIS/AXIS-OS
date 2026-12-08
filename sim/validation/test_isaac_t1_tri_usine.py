@@ -638,6 +638,10 @@ def main():
                                 gardien=gardien, horloge=horloge, mesures=mesures_bras,
                                 journal=lambda m: journaliser(f"[{sim_t[0]:7.1f}s] {m} ; "
                                                               f"{cartons_reels()}"))
+    # Le port, un carton tenu entre les mains : la base au plus à
+    # ReglagesPrise.vitesse_port_max_m_s (0,15 m/s, essai GPU du 8 décembre
+    # 2026, 13 h 25) ; les autres déplacements gardent leur vitesse.
+    loco.plafond_marche = manip.vitesse_max_marche
 
     # Du bassin au torse (articulations de la taille) : l'axe du torse, la
     # référence de la rotation vue (rotation_tete).
