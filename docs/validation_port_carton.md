@@ -3381,3 +3381,259 @@ Le prix : une douzaine de secondes de plus par carton sur ce trajet. Le délai d
 navigation de l'app (`delai_nav_s`, 90 s) couvre 13 m de port à cette vitesse.
 Pas plafonnée : la rotation sur place ; à l'essai, le demi-tour de 129 à 131 s
 (36°/s) a fait glisser le carton de 1,75° : à surveiller au prochain essai.
+
+## 27. Essai T1 du 8 décembre 2026, 19 h 36 : à 0,15 m/s, le carton bascule autant — analyse et options
+
+Essai GPU de main après #54 et #55, T1 `--masse-carton 0.5`, port limité à
+0,15 m/s. La calibration de charge est refusée (gains des coudes 1,491 et
+0,807). La prise est propre, avec une marge de 3,14. Le redressement réussit
+après 6 s (+4,7° → 0,0°). 4 s plus tard, le carton passe de +3,5° à +6,1° en
+0,3 s : l'alerte est confirmée et le port interrompu. Le journal indique « il
+faudrait 20,0 N par main ; 7,8 N obtenus dans les plafonds ».
+
+**Aucun correctif ici :** l'analyse chiffrée, pour décider ensuite.
+`test_port_1936` fige les mesures. Ses données sont les extraits du relevé et
+du journal de 19 h 36, plus les calibrations de 13 h 25 et de 19 h 36.
+
+### 27.1 La limite de 0,15 m/s porte sur la consigne ; la démarche oscille
+
+- **La moyenne respecte la limite.** Sur les deux marches du port, le bassin
+  avance à 0,156 et 0,157 m/s en moyenne. En revanche, sa vitesse oscille de
+  0,07 à 0,25 m/s à chaque foulée (deux pas, ~0,6 s).
+- **Le plafond fait ce qu'il doit.** `LocomotionService.plafond_marche` borne
+  la consigne, et GR00T WBC la suit en moyenne. L'oscillation, elle, est celle
+  de la démarche : elle ne se commande pas.
+- **Le virage sur place n'est pas borné.** Vers 113 s, il monte à 53°/s, pour
+  34°/s au plus commandés par la navigation (`Suiveur.w_max`, 0,6 rad/s). La
+  politique dépasse donc sa consigne de ~50 %, et le plafond du port ne vise
+  que la translation.
+
+### 27.2 Porter 0,5 kg sur 4 m en serrant par les côtés : confirmé, avec une nuance
+
+| | 16 h 16 | 13 h 25 | 19 h 36 |
+|---|---|---|---|
+| vitesse du bassin en marchant (moyenne) | 0,26 m/s | 0,30 m/s | 0,15 m/s |
+| à-coups du bassin (crête à crête, médiane) | 11,6 m/s² | 12,1 m/s² | 5,8 m/s² |
+| serrage vrai par main (juge) | 12,5 N | 10,5 N | 11,5 N |
+| ligne des mains / centre de gravité | 0,70 cm, 8,2 au-dessus | 1,05 cm, 8,8 | 1,15 cm, 8,8 |
+| frottement en rotation (0,006 N·m par N) | 0,075 N·m | 0,063 N·m | 0,069 N·m |
+| couple du poids, m g e | 0,034 N·m | 0,051 N·m | 0,056 N·m |
+| **marge** (frottement − poids) | **0,041 N·m** | **0,011 N·m** | **0,012 N·m** |
+| glissement entre les paumes en marchant | 0,32°/s | 1,07°/s | 1,18°/s |
+
+Méthode : pentes en médianes par 0,5 s. Avec la méthode du §25 (médianes par
+seconde), 13 h 25 donne 1,18°/s. Pour 19 h 36, de bout en bout, le carton
+gagne 6,2° en 4,3 s de marche.
+
+**Le mécanisme.** Le carton est tenu en pendule. Le frottement en rotation des
+paumes ne laisse que 0,012 N·m au-delà du couple du poids. Un pas pousse le
+carton de m × a × d : à 0,15 m/s, avec a la demi-crête des à-coups,
+0,5 × 2,9 × 0,088 ≈ **0,13 N·m**, dix fois la marge. Chaque foulée le fait
+donc glisser, d'environ 0,7° à 19 h 36. Diviser la vitesse par deux a divisé
+les à-coups par deux, mais pas le glissement : la poussée reste très au-delà
+de la marge. Le modèle du robot simulé prédisait 0,19°/s à 0,15 m/s (§25.3) ;
+il avait été calé entre 0,27 et 0,37 m/s, et son extrapolation (poussée
+proportionnelle à la vitesse) est fausse. Le virage sur place fait glisser le
+carton de 0,9°/s, comme la marche, pas plus.
+
+**Les leviers, un par un :**
+- **Le serrage, dans les plafonds.**
+  - Au mieux ~10,7 N lus (~15 N vrais) : 0,09 N·m de frottement, soit une
+    marge de 0,04 N·m au plus avec e = 1 cm. C'est encore trois fois moins que
+    la poussée d'un pas.
+  - Les poignets n'ont de toute façon pas cette marge en posture de port : le
+    tangage du poignet droit est à 0,16 N·m de son plafond en marchant
+    (§25.3).
+- **La vitesse.**
+  - Les à-coups ne descendent pas sous ~5 m/s² crête à crête : 4,6 et
+    5,2 m/s² entre 0,05 et 0,15 m/s (relevés de 16 h 16 et de 19 h 36), soit
+    une poussée de 0,10 N·m au moins, huit fois la marge.
+  - Seul l'arrêt les supprime. GR00T WBC n'a pas d'autre commande de démarche
+    que la vitesse (§27.3 c).
+- **Les redressements.**
+  - 4 m à 0,15 m/s font 27 s de marche, soit ~31° de glissement au rythme de
+    19 h 36.
+  - Deux redressements (~4,8° chacun, 10° nets au plus) et l'alerte (6°) en
+    admettent ~16. Le port échoue donc vers 2 m ; à l'essai, après ~0,9 m de
+    marche.
+  - Les 10° et les 6° ne s'affaiblissent pas.
+
+**La nuance : 16 h 16.** Avec la ligne des mains à 0,70 cm du centre de
+gravité, la marge était de 0,041 N·m. Le carton glissait alors de 0,32°/s à
+0,27 m/s : 4 m coûtaient ~5°, un redressement. Ce port est allé jusqu'au poste
+A ; il a échoué plus tard, pendant la montée (§24). L'issue tient donc à 0,4 cm
+de géométrie. Or l'OS voyait la ligne des mains à 0,2 ou 0,3 cm du centre dans
+les trois essais, pour 0,70 à 1,15 cm vrais : son erreur est de l'ordre de
+l'écart qui sépare la réussite de l'échec. Mesurer cet écart après le levage
+n'est pas possible non plus : 0,05 N·m, sans mouvement, se perd sous le bruit
+des couples (±0,3 N·m).
+
+**Conclusion : confirmé.** Avec deux paumes caoutchouc qui serrent par les
+côtés et la démarche actuelle de GR00T, aucun réglage (serrage dans les
+plafonds, vitesse, redressements) ne rend fiable le port d'un carton de
+0,5 kg sur 4 m. Le port n'aboutit que lorsque la prise tombe par chance assez
+près du centre de gravité, ce que l'OS ne sait ni voir ni régler.
+
+### 27.3 Les options
+
+Le principe commun : le basculement doit être retenu par des **forces normales
+avec un bras de levier**, et non plus par le frottement en rotation de deux
+contacts presque ponctuels (0,006 N·m par newton).
+
+**a) Porter « comme un humain » : carton plaqué contre le torse, ou posé sur
+les avant-bras.**
+- **Principe.** Le torse bloque la rotation autour de la ligne des mains :
+  l'arête basse ou haute de la face arrière vient s'y appuyer. Avec 3 à 5 N
+  d'appui à ~10 cm de la ligne, il retient 0,3 à 0,5 N·m. C'est 2 à 4 fois la
+  poussée d'un pas à 0,15 m/s (0,13 N·m), 1,2 à 2 fois à 0,30 m/s (0,26 N·m).
+  Posé sur les avant-bras, le carton ne bascule qu'en se soulevant d'une
+  arête : m g × demi-appui ≈ 0,3 N·m.
+- **Faisabilité sur le G1 29 DDL à paumes caoutchouc**, mesurée avec le modèle
+  des bras de l'OS :
+  - avec l'orientation de main de la prise actuelle (atteinte à la table), le
+    carton ne vient pas plus près que 22 cm (face arrière), comme le disent
+    les journaux de tous les essais ;
+  - face arrière contre le buste (x = 0,10 m), il faut des mains tournées de
+    −60 à −75° autour de la normale des faces, avant-bras tombants. Cette
+    pose est atteinte, avant-bras au ras du buste (x = 0,086 m) ;
+  - mais ces orientations sont **inatteignables à la table** : tournées de
+    −45 à −75°, 4 à 10 cm et 33 à 41° d'erreur, hors des bornes à −60 et
+    −75° ;
+  - tourner les mains en tenant le carton le ferait tanguer d'autant, sur
+    l'axe même du basculement.
+  
+  Il faudrait donc une **reprise** : reposer le carton (bord de table, appui)
+  et le reprendre autrement. Les avant-bras dessous exigent aussi une reprise
+  par-dessous, impossible tant que la table est là.
+- **Isaac :** possible, la scène T1 telle quelle.
+- **Code :**
+  - une posture de port et le geste de reprise ;
+  - l'appui du torse comme contact prévu (`appui_torse` existe) ;
+  - le poids et la marge rebâtis, une partie de la charge passant par le
+    torse ;
+  - le contact du torse dans le robot simulé, et les tests.
+- **Risques :** la chute pendant la reprise, et le contact avant-bras/buste.
+  La faisabilité de la reprise reste incertaine.
+- **Effort :** élevé, plusieurs semaines.
+
+**b) Main Dex3-1 en simulation : prise enveloppante.**
+- **Principe.** Les paumes serrent et lèvent de 2 cm (comme aujourd'hui), puis
+  les doigts se referment sous l'arête du fond, ou autour des arêtes de la
+  face. Le basculement exige alors de soulever le carton de ses doigts : les
+  forces des doigts et le poids, avec des bras de levier de plusieurs cm,
+  retiennent de l'ordre du N·m (à mesurer), soit plusieurs fois la poussée
+  d'un pas.
+- **GR00T WBC :** son modèle de référence est le G1 29 DDL **avec Dex3**
+  (43 articulations, les 14 des doigts non observées : voir
+  docs/integration_gr00t_wbc.md, §3 et §4). La politique a été entraînée avec
+  la masse de ces mains : c'est nos paumes caoutchouc qui s'en écartent.
+- **Faisabilité :**
+  - sur le G1 à paumes caoutchouc : sans objet, c'est un autre matériel ;
+  - sur Isaac : le modèle du G1 avec Dex3 existe, à importer dans le banc T1.
+- **Code :**
+  - le HAL : 14 articulations de doigts, une interface d'effecteur (paumes
+    caoutchouc et Dex3) ;
+  - la manipulation : la primitive de prise par effecteur (approche, serrage
+    et levage, fermeture des doigts sous l'arête, vérification), et la force
+    et le poids estimés avec les couples des doigts ;
+  - le robot simulé : un modèle d'effecteur Dex3, l'appui par-dessous ;
+  - le banc T1 et les tests. Ceux des paumes caoutchouc restent inchangés.
+- **Risques :**
+  - les doigts contre la table en se refermant (d'où le levage d'abord) ;
+  - l'arête de carton qui s'écrase ;
+  - la force des doigts dans Isaac ;
+  - plus tard, le passage au réel.
+- **Effort :** élevé, quelques semaines. C'est le premier effecteur de
+  l'architecture prévue, réutilisable.
+
+**c) Démarche plus douce pendant le port.**
+- **Principe.** Moins d'à-coups, donc moins de poussée.
+- **Limite.** GR00T WBC ne prend que la vitesse (vx, vy, wz), la hauteur du
+  bassin et l'orientation du torse : rien sur la longueur ni la cadence des
+  pas (`gr00t_wbc_policy.py`).
+- **Ce que disent les mesures.**
+  - Diviser la vitesse par deux a divisé les à-coups par deux, sans réduire
+    le glissement. Entre 0,05 et 0,15 m/s, il reste 4,6 à 5,2 m/s² crête à
+    crête.
+  - Borner le lacet pendant le port, et adoucir départs et arrêts, ne coûte
+    que quelques jours. Le gain n'est que de quelques dixièmes de degré par
+    virage (0,9°/s pendant un virage d'une seconde) : ce n'est pas une
+    solution.
+  - Ré-entraîner une démarche « de port » sort du cadre (apprentissage par
+    renforcement).
+- **Effort :** faible pour les bornes, mais sans effet sur la cause.
+
+**d) Autres pistes.**
+- **Recentrer la prise sur le centre de gravité.** Avec e ≤ 0,5 cm, la marge
+  serait celle de 16 h 16, et 4 m passeraient. Mais l'OS ne connaît e qu'à
+  0,5–0,9 cm près, et ne peut pas le mesurer après le levage (§27.2) : ce
+  n'est pas fiable.
+- **Un bac à poignées**, que les paumes prennent par-dessous. Il donne la même
+  fermeture de forme sans nouvelles mains, mais change la tâche : c'est une
+  décision de produit.
+
+**Recommandation : (b), la main Dex3-1 en simulation.** Elle change la
+physique de la prise : le basculement y est retenu par des forces normales,
+pas par le frottement. C'est la configuration sur laquelle GR00T WBC a été
+entraîné, et le premier effecteur de l'architecture prévue. (a) bute sur la
+cinématique du G1 : il faut une reprise, à l'issue incertaine. (c) n'agit pas
+sur la cause.
+
+Ordre de travail :
+1. Banc Isaac T1 avec le G1 29 DDL + Dex3-1 : debout et marche avec GR00T WBC
+   (équilibre, à-coups du bassin), doigts tenus.
+2. HAL : interface d'effecteur, pilote Dex3 (positions et couples des
+   doigts) ; les paumes caoutchouc comme première implémentation, inchangée.
+3. Robot simulé et OS : la prise « serrage, levage, doigts sous l'arête »,
+   avec ses tests.
+4. Essai GPU T1 avec Dex3 : port de 4 m à 0,30 m/s, en mesurant le
+   basculement par foulée, puis la dépose.
+
+Indépendants et peu coûteux, à faire quand on veut : la calibration (§27.4),
+et la borne de lacet pendant le port.
+
+### 27.4 La calibration de charge refusée : le partage vrai était 51/49
+
+| | 13 h 25 (acceptée) | 19 h 36 (refusée) |
+|---|---|---|
+| mains (points de contact) en profondeur, de l'une à l'autre | 0,9 cm | **5,5 cm** |
+| serrage vrai (juge), gauche / droite | 7,5 / 7,5 N | 7,7 / 7,6 N |
+| partage vertical **estimé** par l'OS | 52 / 48 | **67 / 33** |
+| gains des coudes calculés | 1,090 / 1,137 | 1,491 / 0,807 |
+
+- **Le partage vrai n'est pas déséquilibré.** Le centre de la masse (0,428 ;
+  0,024 m) se projette au milieu de la ligne des mains. Par la statique, le
+  partage vrai est de **51/49**. La différence de profondeur ne change pas ce
+  partage : seule la position du centre le long de la ligne des mains le
+  change. Le serrage vrai, égal des deux côtés, le confirme.
+- **Le déséquilibre est dans l'estimation.** Les +4,0 et +1,5 N du journal
+  sont des forces estimées à partir des couples des sept articulations de
+  chaque bras. Deux bras en postures différentes ont des erreurs
+  d'estimation différentes : la force estimée à la main droite dépasse
+  d'~1,1 N la force vraie (normale et poids réunis), celle de gauche est
+  juste. La calibration impute tout l'écart aux coudes, d'où 1,491 et 0,807.
+  Le refus était juste : ces gains auraient faussé toutes les pesées
+  suivantes.
+- **Les deux corrections proposées :**
+  - le **partage calculé selon la géométrie** donnerait 51/49 ici. Il serait
+    juste pour une masse décentrée le long de la ligne des mains, mais n'aurait
+    pas fait passer cette calibration : l'erreur est dans l'estimation, pas
+    dans le partage ;
+  - les **mains alignées avant de peser**, comme à 13 h 25 : les deux bras
+    dans des postures symétriques ont des erreurs semblables, et l'hypothèse
+    50/50 est vraie. Les gains mesurent alors les coudes.
+- **Recommandé : l'alignement.**
+  - Avant la pesée de calibration, vérifier l'écart des points de contact :
+    au plus 1 cm en profondeur et en hauteur.
+  - Sinon, reposer la masse, réaligner le cap du robot sur elle, et la
+    reprendre. 5,5 cm sur 34 cm d'écart entre les mains, c'est ~9° de cap :
+    à vérifier, mais comme pour les cartons, dont le cap est ramené avant
+    l'insertion.
+  - Toujours asymétrique : refusée, comme aujourd'hui.
+  - Le partage géométrique pourra s'ajouter plus tard, pour une masse que
+    l'on ne sait pas centrer.
+
+Ne change pas : aucun code de l'OS (JointSafetyGuard, GardienProximite,
+VLAService, plafonds, facteur 2, μ 0,8, marge base arrêtée, détection de
+rotation, redressement, calibration et ses bornes) ; aucun test existant
+modifié.
