@@ -260,6 +260,14 @@ class ConfigFacade:
     # rotation.
     tol_position: float = 0.015
     tol_cap: float = 0.04
+    # À l'insertion, les mains ouvertes à 3,5 cm des faces, 0,4 m devant le
+    # bassin : 2,3° de cap les déplacent de 1,6 cm. Essai GPU du 5 décembre
+    # 2026, 16 h 16 : le cap dérivait pendant l'insertion (-1,1°, -2,9°, -3,2°,
+    # la base arrêtée puis relancée par le gardien de proximité), la masse
+    # poussée deux fois (2,7 cm, puis 1,0 cm et 4,4°). Le cap y est tenu à
+    # `tol_cap_insertion` près (la marche, 0,06 rad/s au moins et 0,4 s de
+    # retard, le dépasse de 1,4° au plus : elle retombe dans la tolérance).
+    tol_cap_insertion: float = 0.0175
     gain: float = 1.2
     v_max: float = 0.12
     w_max: float = 0.30
@@ -1537,7 +1545,8 @@ class FacadeServices:
         v = getattr(self.loco, "dernier_verdict", None)
         vx = self._franche(cfg.gain * ex, self._vmax) if abs(ex) > cfg.tol_position else 0.0
         vy = self._franche(cfg.gain * ey, self._vmax) if abs(ey) > cfg.tol_position else 0.0
-        wz = self._franche(cfg.gain * ecap, cfg.w_max) if abs(ecap) > cfg.tol_cap else 0.0
+        tol_cap = cfg.tol_cap_insertion if self._phase == "INSERTION" else cfg.tol_cap
+        wz = self._franche(cfg.gain * ecap, cfg.w_max) if abs(ecap) > tol_cap else 0.0
         plus_grande = max(abs(vx), abs(vy), abs(wz))
         if v is not None and 0.0 < v.facteur < 1.0 \
                 and 0.0 < plus_grande * v.facteur < self._bande_morte():

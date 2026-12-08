@@ -320,6 +320,24 @@ class ReglagesPrise:
     arret_reverification_s: float = 0.6
     duree_reverification_s: float = 1.5
     croissance_rotation_deg: float = 1.0
+    # Une lecture de la caméra au saut impossible pour un carton tenu : plus
+    # de `saut_vue_max_deg` depuis la médiane des lectures cohérentes de la
+    # dernière seconde (depuis le torse ou depuis la verticale), les mains
+    # mesurées n'ayant pas tourné de la moitié autant et le poids lu restant à
+    # `ecart_poids_saut` près du pesé : écartée, ce n'est pas une lecture (ni
+    # alerte, ni confirmation, ni redressement). Un nouveau niveau qui dure
+    # (lu depuis `duree_nouveau_niveau_s` au moins sans une lecture cohérente
+    # entre-temps, ses lectures à `ecart_nouveau_niveau_deg` près les unes des
+    # autres ; une même image lue à plusieurs pas n'y compte que par sa durée)
+    # est repris : un carton qui a vraiment tourné d'un coup le reste. Essai
+    # GPU du 5 décembre 2026, 16 h 16 : devant le plateau, -76°, -73° et -72°,
+    # chacune isolée entre des lectures de +4 à +8°, les mains à 3,3° près, le
+    # poids de 5,1 à 5,2 N ; la confirmation « il tourne encore » s'était faite
+    # sur 74,1, 74,9 puis 75,0°.
+    saut_vue_max_deg: float = 15.0
+    ecart_poids_saut: float = 0.25
+    duree_nouveau_niveau_s: float = 0.5
+    ecart_nouveau_niveau_deg: float = 2.0
     # Redressement au port, bien avant le seuil (essai GPU du 5 décembre 2026,
     # 10 h 40 : contacts presque ponctuels, le carton entre au port penché de
     # -3,8° par le levage, puis la marche le fait glisser vers l'avant entre
