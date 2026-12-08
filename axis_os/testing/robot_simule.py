@@ -496,6 +496,20 @@ class SimulatedRobot:
     MARCHE_ACCEL_M_S2 = 2.4
     MARCHE_VITESSE_REF_M_S = 0.30
     REPONSE_MARCHE_S = 0.4
+    # Les paumes du G1 sur le carton de T1 (contacts_t1), calées sur les essais
+    # GPU du 5/12, 10 h 40 et 16 h 16, et du 8/12, 13 h 25 : le frottement en
+    # rotation des contacts SUIT LE SERRAGE (rayon effectif RAYON_CONTACT_T1_M :
+    # 2·⅔·μ·N·r, N la force vraie d'une main, celle du juge, au port ; 0,006 N·m
+    # par newton), et le glissement est freiné en plus
+    # (AMORTISSEMENT_BASCULE_T1_NMS, N·m·s/rad). Ainsi, avec la marche
+    # ci-dessus, inchangée, ces contacts et la vitesse de chaque essai :
+    # 0,31°/s en marchant pour 0,32 mesurés à 16 h 16 (12,2 N vrais par main,
+    # centre 0,65 cm devant la ligne des mains), 1,21°/s pour 1,2 à 13 h 25
+    # (10,4 N, centre 1,05 cm devant) ; 0,38 pour 0,31 à 10 h 40 (9,6 N).
+    # Par défaut, rien ne change (pas d'amortissement).
+    RAYON_CONTACT_T1_M = 0.0056
+    AMORTISSEMENT_BASCULE_T1_NMS = 0.25
+    AMORTISSEMENT_BASCULE_NMS = 0.0
     # Les bras du robot simulé sont à leur consigne d'un pas à l'autre, et
     # cette consigne avance par marches (l'IK ne bouge pas en deçà de 0,1°) :
     # dérivée deux fois, de fausses accélérations (8 rad/s² pour un geste lent
@@ -1348,6 +1362,16 @@ class SimulatedRobot:
             a += self.MARCHE_ACCEL_M_S2 * intensite * (p - moyenne) / (1.0 - moyenne)
         return a - wz * wz * float(self._vers_robot(self.held.position)[0])
 
+    def contacts_t1(self, haut_m: float, devant_m: float) -> None:
+        """L'objet tenu par les paumes du G1 comme à T1 (voir RAYON_CONTACT_T1_M) :
+        la ligne des mains `haut_m` au-dessus de son centre, lui `devant_m` devant
+        elle (la vérité des essais : contact_rel), le frottement en rotation de
+        leurs contacts proportionnel au serrage, le glissement amorti."""
+        c = self._centre_tenu
+        self._centre_tenu = np.array([devant_m, float(c[1]), -haut_m])
+        self.RAYON_CONTACT_M = self.RAYON_CONTACT_T1_M
+        self.AMORTISSEMENT_BASCULE_NMS = self.AMORTISSEMENT_BASCULE_T1_NMS
+
     def _basculer_a_la_marche(self, retenu: float, a: float) -> None:
         """Le pendule autour de la ligne des mains (voir MARCHE_PAS_HZ) :
         poids, accélération `a` des mains vers l'avant (_accel_mains_avant)
@@ -1362,12 +1386,13 @@ class SimulatedRobot:
         zz = -e * math.sin(phi) + z * math.cos(phi)
         couple = 9.81 * m * x - m * a * zz - inertie * self._accel_rotation_mains
         w, dt = self._vitesse_bascule, self._dt
+        c = self.AMORTISSEMENT_BASCULE_NMS                # glissement freiné en plus (implicite)
         if w == 0.0:
             if abs(couple) <= retenu:
                 return                                    # collé : il suit les paumes
-            w = (couple - math.copysign(retenu, couple)) / inertie * dt
+            w = (couple - math.copysign(retenu, couple)) / (inertie + c * dt) * dt
         else:
-            w2 = w + (couple - math.copysign(retenu, w)) / inertie * dt
+            w2 = (inertie * w + (couple - math.copysign(retenu, w)) * dt) / (inertie + c * dt)
             w = 0.0 if w2 * w <= 0.0 else w2              # arrêté : le frottement le retient
         self._vitesse_bascule = w
         self.rotation_objet_deg -= math.degrees(w * dt)

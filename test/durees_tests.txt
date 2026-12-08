@@ -25,6 +25,7 @@ test_force_main.py 56
 test_redressement_1616.py 56
 test_sdk_revue.py 56
 test_port_sans_derive.py 50
+test_rejeu_1325_complet.py 45
 test_suivi_personne.py 43
 test_carton_pousse.py 41
 test_vue_plateau_1616.py 38
