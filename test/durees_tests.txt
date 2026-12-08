@@ -1,0 +1,56 @@
+# Durée des scripts de test longs (secondes ; suite complète du 8 décembre
+# 2026, quatre scripts à la fois sur quatre cœurs), pour répartir la suite en
+# lots parallèles de durées voisines (test/conftest.py, AXIS_OS_LOT ; la CI,
+# .github/workflows/tests.yml). Un script absent compte pour 1 s : un nouveau
+# script long s'ajoute ici, sinon son lot dure plus que les autres. Tous les
+# scripts tournent, listés ici ou non.
+
+test_campagne_cartons.py 363
+test_tri_pile_graines.py 205
+test_desserrage_port.py 187
+test_exemples_sdk.py 160
+test_vue_plateau_1616.py 139
+test_heavy_integration.py 138
+test_prise_mesuree.py 105
+test_ultimate_stress.py 99
+test_sdk_services_haut_niveau.py 96
+test_vue_pose_de_prise.py 86
+test_port_trop_lourd.py 81
+test_port_sans_derive.py 80
+test_calibration_couples.py 78
+test_lieux_zones.py 72
+test_sdk_pick_planifie.py 71
+test_contact_geometrique.py 69
+test_observation_carton.py 69
+test_depose_limite_portee.py 64
+test_force_main.py 64
+test_tri_pile_logicielle.py 64
+test_redressement_port.py 57
+test_sdk_revue.py 57
+test_carton_pousse.py 51
+test_perception_profondeur.py 49
+test_poids_qui_chute.py 49
+test_repose_sure.py 49
+test_redressement_1616.py 47
+test_suivi_personne.py 45
+test_perception_boite.py 44
+test_planificateur.py 43
+test_calibration_charge.py 35
+test_sdk_animations.py 32
+test_rejeu_1616_complet.py 31
+test_masse_reference.py 30
+test_mission_lock.py 28
+test_rejeu_1205_complet.py 27
+test_energie_sante.py 26
+test_fantome_de_loin.py 25
+test_prise_pendule.py 25
+test_rotation_port_1959.py 25
+test_rotation_vue_depuis_prise.py 25
+test_serrage_poids.py 25
+test_suivi_personne_bac_a_sable.py 25
+test_playstore_sandbox_isolation.py 23
+test_ramener_rigide.py 22
+test_rejeu_1959_complet.py 22
+test_rejeu_0412_complet.py 21
+test_arret_urgence_mission.py 20
+test_fermeture_geometrique.py 20
