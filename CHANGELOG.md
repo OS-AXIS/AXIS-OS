@@ -10,6 +10,35 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### Essai GPU du 5 décembre 2026, 16 h 16 : la caméra devant le plateau, la montée surveillée, le cap tenu à l'insertion
+
+Détail dans docs/validation_port_carton.md, §24.
+- `perception.boite.rotation_dessus` : la face la mieux vue parmi celles
+  perpendiculaires à la ligne des mains (`ecart_axe_deg`), affinée sur ses
+  seuls points (`rognes_m`), refusée en bande (`etendue_min_m`), l'angle
+  ramené au quart de tour ; mêmes valeurs rendues quand le dessus est bien
+  vu, juste quand le carton est vu presque de profil (devant un plateau).
+- Au port, une lecture de la caméra au saut impossible pour un carton tenu
+  est écartée (`ReglagesPrise.saut_vue_max_deg`, `ecart_poids_saut`) ; un
+  nouveau niveau qui dure est repris (`duree_nouveau_niveau_s`,
+  `ecart_nouveau_niveau_deg`). Statistiques `lectures_vue_ecartees`,
+  `vue_nouveaux_niveaux`. « Il tourne encore » ne se confirme que sur des
+  lectures dans le sens de l'alerte.
+- La montée au-dessus d'un plateau (MONTEE) : la caméra lue, vu tourné de
+  `rotation_max_deg`, la montée s'arrête, le carton tenu (statistique
+  `montees_arretees_vue`) ; la montée figure au relevé (`releve_fermeture`).
+- Redressement : un resserrage pendant le geste l'arrête là ; le port
+  interrompu en plein geste le dit au journal ; la base reste arrêtée jusqu'à
+  la fin d'un redressement ou d'une revérification ; un redressement que les
+  paumes ne peuvent plus mener à bien (budget) n'est pas tenté.
+- `ConfigFacade.tol_cap_insertion` (1°) : le cap tenu pendant l'insertion
+  (`tol_cap`, 2,3°, ailleurs).
+
+Ne change pas : JointSafetyGuard, GardienProximite, VLAService, les plafonds
+de couple, le facteur 2, μ 0,8, la marge jugée base arrêtée, la détection de
+rotation (6° et 10°, mêmes revérifications), « pas de prise à l'aveugle », le
+refus de calibration hors de [0,85 ; 1,15], le poids qui chute.
+
 ### Essai GPU du 5 décembre 2026, 10 h 40 : carton redressé à l'arrêt au port, cap de prise borné, robot simulé au frottement
 
 Détail dans docs/validation_port_carton.md, §23.

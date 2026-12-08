@@ -3020,3 +3020,168 @@ de couple, le facteur 2, μ 0,8, la marge jugée base arrêtée, la détection d
 rotation (6° et 10°, mêmes revérifications), « pas de prise à l'aveugle », le
 refus de calibration hors de [0,85 ; 1,15], le poids qui chute, la repose
 refusée loin de sa table.
+
+## 24. Essai T1 du 5 décembre 2026, 16 h 16 : lectures absurdes devant le plateau, une vraie rotation pendant la montée
+
+Essai GPU de main après la PR #51 (zip `t1_20261205_1616`), T1 avec
+`--masse-carton 0.5`, 0 trié. Calibration de charge non faite : la masse
+poussée deux fois à l'insertion (2,7 cm, puis 1,0 cm et 4,4°), « 2
+réalignement(s) déjà ». Le carton rouge de x = 3,60 pris (marge 3,56 jugée base
+arrêtée), redressé deux fois au port (+5,0° → +0,5°, marge rejugée 3,73 ;
++3,8° → +0,5°, 3,92), 34,9 s de port jusqu'au poste A, monté au-dessus de son
+plateau. Devant le plateau, la caméra lit -76°, -73°, -72° entre des lectures
+de +4 à +8° ; deux alertes non confirmées, puis « confirmé à l'arrêt : il
+tourne encore (74,1, 74,9 puis 75,0°) » : port interrompu, carton gardé. Le
+relevé du port, les poses du robot sur les images de contrôle et le journal
+gardés en extrait dans `test/donnees/t1_port_20261205_1616.csv`,
+`t1_caps_20261205_1616.npz` et `t1_journal_20261205_1616_extrait.txt` ;
+mesuré par `test_port_1616`.
+
+### 24.1 Les lectures absurdes : la face tournée vers la caméra mêlée au dessus
+
+Mesuré : de 136,9 à 145 s, neuf lectures de -70,8 à -76,6°, chacune isolée
+entre des lectures de +2,2 à +7,7° ; les mains mesurées à 3,2° près, le poids
+lu de 4,4 à 5,9 N. Pourquoi : pour passer au-dessus du plateau, la montée
+avance les mains de 0,317 à 0,445 m devant le bassin ; le rayon de la caméra
+de tête au dessus du carton ne plonge plus que de 21° (41° au port) et le
+dessus penche de 11° vers l'avant : vu sous 10° au lieu de 33°, presque de
+profil (cinématique sur les angles mesurés du relevé). Le cadre de la
+sélection (le carton estimé par l'OS, 3 cm de plus, au-dessus de son centre)
+porte alors plus de points de la face tournée vers la caméra que du dessus ;
+l'ancienne mesure cherchait le plan du dessus (normale à moins de 60° de la
+verticale) et l'affinait sur tous ses points : un plan mêlant les deux faces.
+Reconstitué (`test_vue_plateau_1616`, la profondeur rendue, la sélection du
+banc) : -66 à -76° pour +8,3 à +12° (bruit de profondeur de 0 à 2 mm), et 0,8
+à 1,3° de moins de +3 à +6° ; au port, exacte.
+
+Corrigé à la racine (`perception.boite.rotation_dessus`) : le carton est
+rigide, toutes ses faces perpendiculaires à la ligne des mains tournent du même
+angle autour d'elle ; la mesure prend la face la mieux vue parmi elles (normale
+perpendiculaire à la ligne des mains à 20° près), l'affine sur ses seuls points
+(3 puis 2 mm, jamais sous 2,5 fois son bruit : l'arête, sur l'autre face, n'y
+compte plus), la refuse floue (plus de 3 mm), en bande plutôt qu'en face (moins
+de 8 mm d'étendue), et ramène l'angle au quart de tour. À 0,6° près de -20 à
++20° dans les trois postures (port en marchant, port arrêté, devant le
+plateau), bruit de 0 à 2 mm ; une vraie rotation de 6° et de 10° devant le
+plateau lue à 0,6° près.
+
+Au service, une deuxième ligne (`ReglagesPrise.saut_vue_max_deg`,
+`ecart_poids_saut`, `duree_nouveau_niveau_s`, `ecart_nouveau_niveau_deg`) :
+une lecture qui saute de plus de 15° depuis la médiane des lectures cohérentes
+de la dernière seconde, les mains mesurées n'ayant pas tourné de la moitié
+autant et le poids lu restant à 25 % du pesé, est écartée (ni alerte, ni
+confirmation, ni redressement ; la première au journal, « caméra : lecture
+écartée ») ; un nouveau niveau lu 0,5 s de suite à 2° près est repris (un
+carton qui a vraiment tourné d'un coup le reste). « Il tourne encore » ne se
+confirme plus que sur trois lectures dans le sens de l'alerte. Les lectures de
+l'essai rejouées au service : toutes les absurdes écartées, aucune alerte ni
+confirmation sur elles ; un vrai saut de +1 à +17° repris en 0,5 s, l'alerte
+confirmée.
+
+### 24.2 Pas seulement une fausse rotation : le carton a tourné pendant la montée
+
+La vérité du relevé (le carton dans le repère du bassin, plus le bassin) :
+-0,8° dans le monde depuis la prise juste avant la montée, +6,1° juste après,
+dont 5,3° glissés entre les paumes (les mains mesurées +1,5°) ; puis, base
+arrêtée devant le plateau, de +7,1° à +9,6° en 7 s : il tournait encore. Les
+lectures plausibles de la caméra en lisaient 1,5 à 1,9° de moins (le même plan
+mêlé) : deux fois « non confirmée » (+4,3° et +5,9° depuis le torse), le port
+aurait repris un carton tourné de plus de 6°.
+
+La montée n'était surveillée que par les mains (10°) ; la caméra n'y était pas
+lue, et le relevé s'y interrompait (130,4 → 136,6 s). Maintenant : pendant la
+montée, la caméra est lue ; vu tourné de `rotation_max_deg` (10°) depuis le
+torse et depuis la verticale, la montée s'arrête là, le carton tenu, la
+rotation revérifiée à l'arrêt ; en deçà, l'alerte de 6° se juge dès la montée
+finie, devant le plateau, à l'arrêt ; la montée figure au relevé. Avec la
+caméra corrigée, l'essai aurait fini par l'alerte confirmée devant le plateau,
+port interrompu, carton gardé : à raison. Ce glissement pendant la montée
+(5,3° en 6 s) est le prochain défaut à mesurer ; le relevé de la montée le
+donnera au prochain essai.
+
+### 24.3 L'écart caméra / juge au port : le repère du bassin
+
+Le juge (« tangage réel au plus +10,0°, roulis +5,7° ») compte le carton dans
+le repère du BASSIN, depuis rien : à la prise, il y penchait déjà de +2,3°
+(+0,15° dans le monde, le bassin à -2,1°) ; en marchant, le bassin penche en
+arrière de 6 à 7°, ce qui ajoute autant à un carton resté droit. Son plus haut
+au relevé, +9,6° à 109,5 s en marchant, le bassin à -6,6° : +2,8° dans le monde
+depuis la prise, que la caméra lisait +2,1° depuis la verticale. La caméra,
+elle, se compte depuis la prise (sa lecture au levage), depuis l'axe du torse
+et depuis la verticale : en marchant, sa lecture depuis la verticale suivait la
+vérité du monde à 0,3° près (+1,00° pour +0,84°) ; à l'arrêt du premier
+redressement, +5,26° pour +5,20°, le plus haut du port dans le monde (+5,3° à
+111,5 s). Le roulis (+5,7°) aussi est dans le repère du bassin, qui roule de
+±3,6° en marchant ; c'est la ligne des mains qui penche, que les mains
+surveillent. Une vraie rotation de 10° n'échappe pas à la surveillance : lue à
+0,6° près dans toutes les postures, l'alerte à 6° revérifiée à l'arrêt, la
+montée surveillée à 10°, les mains à 10°.
+
+### 24.4 Le redressement : ce qui veille pendant le geste ; 10° nets plutôt qu'un nombre
+
+Pendant le geste (`test_redressement_1616`), le poids qui chute est vu comme
+hors du geste (en 0,24 s : le carton allégé à mi-geste), le port interrompu, le
+geste arrêté là (plus une consigne des poignets ne change), le carton gardé
+serré ; c'était déjà le cas sur main, sans le dire : le journal le dit
+maintenant (« redressement arrêté en plein geste »). Les mains qui s'écartent
+de leur serrage (le carton écrasé de 8 mm) : on resserre, base arrêtée, et un
+second écartement en 10 s interrompt le port ; mais sur main, les paumes
+tournaient jusqu'au bout pendant le resserrage (+3,3°), et la fin du
+resserrage relâchait la base un pas en plein redressement. Maintenant, un
+resserrage (mains écartées ou marge trop basse) arrête le geste là, le
+redressement compté manqué s'il ne l'a pas redressé, et la base reste arrêtée
+jusqu'à la fin d'un redressement ou d'une revérification.
+
+Pourquoi 10° de rotation des paumes (`redressement_max_deg`, somme signée) et
+non « deux redressements au plus » : ce qui compte est l'angle des paumes par
+rapport à leur pose du début du port, celle où la prise a été jugée ; le nombre
+n'en dit rien (deux redressements à l'essai : 9,2°). Signé, deux redressements
+en sens contraires s'annulent. Chacun est sûr en lui-même (base arrêtée, relu
+à l'arrêt, marge rejugée) : il coûte du temps (5 s environ), pas de sûreté. Un
+redressement manqué d'avance (l'essai : 0,8° de paumes pour un carton à +4,7°)
+n'est plus tenté : l'alerte veille. Au pire sur 4 m (robot simulé, contacts de
+l'essai, 0,30 m/s) : 3 redressements (-3,8°, -3,5°, -2,7°, les paumes à
+-10,0°), 4 m en 37 s, jamais plus de 5,7° en marchant ; entré penché de -3,8°
+(l'essai de 10 h 40) : 5 redressements, dont le premier dans l'autre sens, à
+10° nets ; des contacts plus glissants (0,035 N·m) : le budget épuisé après
+deux, l'alerte (6°) arrête le port à 1,5 m (main : 1,8 m, un geste de 0,7° de
+plus). « Deux au plus » aurait interrompu les deux premiers ports avant 4 m.
+
+### 24.5 La masse poussée à l'insertion : le cap qui dérive en s'arrêtant
+
+Mesuré sur les poses des images de contrôle : le cap a dérivé pendant chaque
+insertion (-1,0°, -2,8°, -3,1°), la base arrêtée et relancée par le gardien de
+proximité (une personne à 1,5-1,8 m : vitesse ×0,6 à ×0,8, sous la bande morte
+de la marche ; 1 puis 7 attentes de sécurité) ; l'accostage s'arrêtait à 2,3°
+de son cap (`tol_cap`), la marche (consigne suivie en 0,4 s) le dépassait
+encore ; les mains, 0,4 m devant le bassin, finies 0,8 cm à droite du centre
+de la masse (dont 0,7 cm par le cap), les paumes de biais, sur 3,5 cm de jeu,
+et la marche balance encore : poussée. Corrigé : pendant l'insertion, le cap
+tenu à `ConfigFacade.tol_cap_insertion` (1°), le dépassement de la marche
+(1,4° au plus) retombant dans la tolérance. Façade et robot simulé, la marche
+et la dérive de l'essai (`test_insertion_1616`) : avant, arrivé à 2,3° de
+travers, les mains 2,6 cm de côté, 0,9 cm de jeu du côté le plus serré ;
+après, à 1,0°, 1,3 cm, 2,2 cm de jeu. Écarté : une tolérance de position plus
+serrée (la marche, 0,06 m/s au moins et 0,4 s de retard, la dépasserait de
+2,4 cm).
+
+### 24.6 Le rejeu de cet essai
+
+`test_rejeu_1616_complet` : la ligne des mains 8,3 cm au-dessus du centre du
+carton, lui 0,6 cm devant elle (le relevé) ; leur frottement en rotation,
+0,08 N·m, calé sur le glissement mesuré à l'essai (+1° toutes les 3 s de
+marche entre les paumes) : deux redressements au port, comme à l'essai ; la
+montée surveillée, finie ; devant le plateau, une personne à 1 m retient la
+base 8,4 s (le gardien, inchangé) et la caméra lit ce qu'elle lisait à l'essai
+: 31 lectures écartées, aucune alerte ni confirmation sur elles, l'alerte sur
+les plausibles revérifiée à l'arrêt, non confirmée ; puis la dépose : posé sur
+le plateau du poste A, 1 trié. Avec la vérité de l'essai devant le plateau,
+telle que la caméra corrigée la lit : l'alerte confirmée à l'arrêt, port
+interrompu, repose refusée loin de sa table, carton gardé, 0 trié, à raison.
+
+Ne change pas : JointSafetyGuard, GardienProximite, VLAService, les plafonds
+de couple, le facteur 2, μ 0,8, la marge jugée base arrêtée, la détection de
+rotation (6° revérifiés à l'arrêt, 10° des mains), « pas de prise à
+l'aveugle » (2 cm et 4°), le refus de calibration hors de [0,85 ; 1,15], le
+poids qui chute (60 % en 0,3 s), la tolérance de cap hors de l'insertion
+(2,3°) et de position (1,5 cm).
