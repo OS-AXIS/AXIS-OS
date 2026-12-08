@@ -10,6 +10,33 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### Essai GPU du 8 décembre 2026, 13 h 25 : le carton qui bascule en marchant, le redressement plus tôt, l'installateur
+
+Détail dans docs/validation_port_carton.md, §25.
+- Serrage du port dimensionné contre le basculement de la marche : en haut du
+  levage, le serrage visé est le plus grand de celui d'après le poids (le
+  minimum, inchangé) et de celui dont le frottement en rotation des paumes
+  retient le couple du poids et la poussée des pas
+  (`prise.serrage_basculement` ; `ReglagesPrise.rayon_contact_port_m`,
+  `poussee_marche_m_s2`, `vitesse_poussee_pleine_m_s`, `erreur_cg_prof_m`,
+  `erreur_cg_haut_m`) ; au-delà du poids, seulement tant que les bras gardent
+  `marge_plafonds_bascule_nm` (1,5 N·m) sous leurs plafonds, au plus
+  `serrage_bascule_max_n` (10,7 N) par main. Le journal dit ce qu'il faudrait,
+  ce qui est obtenu et jusqu'à quelle vitesse de marche cela tient
+  (`prise.vitesse_qui_tient`). Pour le carton de T1 tenu en pendule, les
+  plafonds n'en laissent pas plus : proposé, 0,15 m/s au port (non appliqué).
+- Redressement au port : aussi depuis l'axe du torse seul, à
+  `rotation_redressement_torse_deg` (3,5°), la verticale pas de sens contraire
+  (en marchant, le buste penché, elle lit 2,2° de moins) ; les deux lectures à
+  3°, comme avant. L'alerte de 6° est inchangée.
+- Robot simulé : `SimulatedRobot.contacts_t1` (frottement en rotation des
+  paumes qui suit le serrage, glissement amorti), calé sur les essais du
+  5 décembre (10 h 40, 16 h 16) et du 8 décembre (13 h 25) ; rien ne change
+  sans lui.
+- Installateur GPU : chaque apt-get attend la fin des mises à jour d'Ubuntu
+  (`ATTENTE_APT_MAX_S`, 20 min, puis échec net) ; nvidia-ctk introuvable après
+  l'installation du NVIDIA Container Toolkit : arrêt net avec la raison.
+
 ### CI : délai à 90 minutes, la suite en quatre lots parallèles
 
 - Délai du job de tests porté à 90 minutes (la suite entière a pris 59 min

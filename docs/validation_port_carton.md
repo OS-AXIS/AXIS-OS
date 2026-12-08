@@ -3185,3 +3185,172 @@ rotation (6° revérifiés à l'arrêt, 10° des mains), « pas de prise à
 l'aveugle » (2 cm et 4°), le refus de calibration hors de [0,85 ; 1,15], le
 poids qui chute (60 % en 0,3 s), la tolérance de cap hors de l'insertion
 (2,3°) et de position (1,5 cm).
+
+## 25. Essai T1 du 8 décembre 2026, 13 h 25 : le carton bascule en marchant, le redressement arrive trop tard
+
+Essai GPU de main après #52 (zip `t1_20261208_1325`), T1 `--masse-carton 0.5`.
+La calibration de charge est acceptée (coudes 1,090 et 1,137), la pesée juste
+(4,7 N pour 4,91), la prise propre, la marge jugée base arrêtée 3,35. Après
+25 s de port, le carton est vu à +5,0° depuis le torse (+3,0° depuis la
+verticale) : redressement demandé à 134,8 s ; 0,1 s plus tard, l'alerte (+8°),
+confirmée à l'arrêt (7,9, 9,6 puis 9,6°), port interrompu, carton gardé. La
+rotation est vraie. 0 trié. Une troisième chose, avant l'essai : l'installateur
+a échoué à la première location (§25.5).
+
+### 25.1 Le basculement, mesuré sur les deux essais
+
+`test_port_1325` (relevés `t1_port_20261208_1325.csv`, et pour 16 h 16
+`t1_port_20261205_1616.csv` et `t1_serrage_20261205_1616.csv`) :
+
+| | 13 h 25 | 16 h 16 |
+|---|---|---|
+| poids pesé (vrai 4,91 N) | 4,7 N, calibration | 5,3 N, sans |
+| serrage d'après le poids, lu par l'OS | 7,1 et 7,2 N (visé 6,9) | 7,6 et 7,8 N (visé 7,6) |
+| serrage vrai au port (juge), en marchant | 10,5 N par main | 12,5 N |
+| ligne des mains / centre de gravité | 1,05 cm en profondeur, 8,8 au-dessus | 0,70 et 8,2 |
+| angle d'équilibre du pendule, atan(e / d) | 6,8° | 4,9° |
+| vitesse de marche (médiane) | 0,32 m/s | 0,27 m/s |
+| glissement entre les paumes, en marchant | **1,18°/s** | **0,32°/s** |
+
+L'hypothèse se vérifie, mais n'explique pas tout. Le frottement en rotation
+des paumes suit le serrage : 0,006 N·m par newton de serrage vrai (§25.2). Il
+retient 0,063 N·m à 13 h 25 (0,075 à 16 h 16) ; le couple du poids, m g e, en
+prend **82 %** (46 %) ; il en reste peu contre la poussée des pas, qui le
+dépasse à chaque pas et fait glisser le carton du même côté. Le robot simulé
+recalé départage : à la géométrie de 13 h 25 et à 0,37 m/s, le serrage vrai de
+16 h 16 (12 N) donnerait 0,91°/s au lieu de 1,25 ; à la géométrie de 16 h 16,
+0,33. Le serrage plus bas compte pour un tiers de l'écart, le centre de gravité
+plus loin de la ligne des mains (1,05 cm au lieu de 0,70, que l'OS voyait
+0,3 et 0,2) pour les deux autres tiers ; la marche plus rapide l'aggrave.
+
+### 25.2 Le robot simulé recalé
+
+`SimulatedRobot.contacts_t1(haut, devant)` : le carton tenu par les paumes du
+G1 comme à T1. Le frottement en rotation de leurs contacts suit le serrage vrai
+de chaque main (rayon effectif `RAYON_CONTACT_T1_M` = 5,6 mm, μ 0,8 : 0,006 N·m
+par newton), et le glissement est amorti (`AMORTISSEMENT_BASCULE_T1_NMS`,
+0,25 N·m·s/rad) ; la marche, inchangée (`MARCHE_ACCEL_M_S2` 2,4 m/s², pleine
+dès 0,30 m/s). Sans amortissement, un seul frottement ne retrouvait pas les deux
+essais (rapport de 9,7 entre eux au lieu de 3,7). À la géométrie et à la vitesse
+de chaque essai, le serrage étant celui que l'OS obtient : 0,31°/s pour 0,32
+mesurés à 16 h 16, 1,07 pour 1,18 à 13 h 25 (le robot simulé serre à 11,3 N
+vrais, le GPU à 10,5), 0,26 pour 0,31 à 10 h 40 (`test_rejeu_1325_complet` §1).
+Hors de `contacts_t1`, rien ne change (aucun amortissement par défaut).
+
+Glissement en marchant droit (°/s), robot simulé recalé, selon le serrage vrai
+par main et la vitesse :
+
+| géométrie | serrage vrai | 0,10 | 0,15 | 0,20 | 0,25 | 0,30 | 0,37 m/s |
+|---|---|---|---|---|---|---|---|
+| 13 h 25 | 10,4 N (l'essai) | 0,11 | 0,19 | 0,42 | 0,81 | 1,20 | 1,25 |
+| 13 h 25 | 12,0 N | 0,06 | 0,14 | 0,23 | 0,55 | 0,91 | 0,91 |
+| 13 h 25 | 13,5 N | 0,01 | 0,10 | 0,18 | 0,33 | 0,67 | 0,67 |
+| 13 h 25 | 15,2 N (≈ 10,7 N lus) | 0,00 | 0,04 | 0,13 | 0,21 | 0,44 | 0,43 |
+| 16 h 16 | 12,2 N (l'essai) | 0,00 | 0,02 | 0,10 | 0,19 | 0,33 | 0,33 |
+| 16 h 16 | 15,2 N | 0,00 | 0,00 | 0,01 | 0,09 | 0,17 | 0,16 |
+
+### 25.3 Le serrage du port contre le basculement : les plafonds ne suffisent pas
+
+En haut du levage, le serrage visé est désormais le plus grand de celui
+d'après le poids (facteur 2, μ 0,8 : le minimum, inchangé) et de celui qui
+retient le basculement (`prise.serrage_basculement`) : le frottement en
+rotation (`rayon_contact_port_m` 6,4 mm avec `frottement_main` 1,0, soit
+0,0085 N·m par newton lu par l'OS, qui lit ~0,7 du serrage vrai au port) contre
+le couple du poids et la poussée des pas à pleine vitesse (`poussee_marche_m_s2`,
+dès `vitesse_poussee_pleine_m_s`), la ligne des mains au pire (ce que l'OS voit
+au serrage, plus sa plus grande erreur sur les trois essais : `erreur_cg_prof_m`
+0,8 cm, `erreur_cg_haut_m` 3 cm). Pour le carton de 13 h 25 : **18 N par
+main** ; même centré (e = 0), la poussée seule en demande 12.
+
+Au-delà du serrage d'après le poids, les bras ne serrent que tant qu'aucune
+articulation n'est à moins de `marge_plafonds_bascule_nm` (1,5 N·m) de son
+plafond (0,3 pour le poids), et jamais au-delà de `serrage_bascule_max_n`
+(10,7 N, le plafond mesuré en posture de port, §19.2). Cette réserve, mesurée :
+- GPU, 13 h 25, au port : le tangage du poignet droit, biais retiré, est à
+  **0,74 N·m** de son plafond (2,5 N·m) base arrêtée, au serrage d'après le
+  poids ; **la marche l'y amène à 0,16 N·m** (les poignets prennent 0,55 à
+  1,2 N·m en marchant sur les deux essais) ;
+- robot simulé, serré jusqu'à 0,3 N·m de ses plafonds (15,5 N) : aux premiers
+  pas un poignet les passe, la consigne est desserrée, les mains s'écartent de
+  6 mm, port interrompu (`test_rejeu_1616_complet`, `test_redressement_1616`) ;
+  à 1 N·m (10,8 N), plus de quoi resserrer après un vrai desserrage
+  (`test_desserrage_port`) ; à 1,5 N·m, plus rien au-delà du poids pour ce
+  carton.
+
+Les plafonds ne laissent donc rien de plus pour le carton de T1 tenu en pendule
+(7,5 N par main dans le robot simulé, comme avant). Le journal le dit à chaque
+prise : « contre le basculement de la marche, il faudrait 17,6 N par main
+(…) : 7,5 N obtenus dans les plafonds des bras (au plus 10,7 N, à 1,5 N·m
+d'eux), il ne le retient qu'en marchant à 0,05 m/s au plus »
+(`prise.vitesse_qui_tient`). Ailleurs (carton plus léger, posture avec de la
+marge), le serrage monte jusqu'à ce qu'il faut, ou jusqu'à la réserve
+(`test_serrage_bascule`).
+
+**La vitesse de marche qui tient.** Aucune vitesse utile ne retient tout à
+fait le carton de 13 h 25 : 0,03 m/s au serrage de l'essai, 0,12 m/s même au
+plafond de 10,7 N. Proposé : **0,15 m/s au port** pour un carton tenu en
+pendule. À la géométrie de 13 h 25, il y glisse de 0,19°/s au lieu de 1,2
+(le rejeu : un redressement au lieu de deux) ; à celle de 16 h 16, de 0,02°/s
+(il tient). À 0,20 m/s : 0,42 et 0,10°/s. Non appliqué : la vitesse du port
+est celle de la navigation (`Suiveur.v_max`, 0,30 m/s), à régler si cette
+proposition est retenue (ou une zone lente).
+
+### 25.4 Le redressement : la verticale le retardait
+
+`test_redressement_1325`, sur le relevé : la lecture depuis le torse franchit 3°
+à 132,2 s, sa médiane sur 1 s à 133,1 s (le carton à +4,0° entre les paumes) ;
+celle depuis la verticale seulement à 135,0 s (+8,7°). La règle exigeait les
+deux : c'est la verticale qui a tardé, pas la médiane. En marchant, la
+verticale lit 2,2° de moins que le torse (0,6° de plus à l'arrêt) : le buste
+penche de 2,6° en arrière, et l'écart des deux lectures bouge d'autant (2,7°).
+Les mains étant figées dans le repère du torse, la lecture depuis le torse est
+le glissement entre les paumes.
+
+Désormais : les deux lectures au seuil (3°, comme avant), **ou celle depuis le
+torse seule à `rotation_redressement_torse_deg` (3,5°)**, la verticale pas de
+sens contraire. 3,5° et non 3 : les lectures fausses de 19 h 59 (+3,1° depuis
+le torse, +2,8° depuis la verticale, après une alerte non confirmée) restent
+sans redressement (`test_rotation_port_1959`). Les lectures de l'essai rejouées
+dans l'OS (le robot simulé marche, la caméra lit le relevé) : **la base arrêtée
+pour redresser à 133,8 s, le carton à +4,4°**, avant 6° ; la règle d'avant, à
+135,0 s (+8,7°) ; sans redressement, l'alerte à 6° arrête la base à la même
+lecture qu'à l'essai, inchangée. La marge est réelle mais mince : à l'arrêt de
+l'essai, le carton a pris encore +1,4° au plus (8,7° à 134,96 s pour 7,4° juste
+avant) ; marcher à 0,15 m/s la rend large (§25.3).
+
+### 25.5 L'installateur : les mises à jour d'Ubuntu au démarrage
+
+À la première location, l'étape 2/9 a échoué : « Could not get lock
+/var/lib/apt/lists/lock … held by process (apt-get) », puis « nvidia-ctk:
+command not found », et l'installateur continuait. Désormais
+(`deploy/machine_gpu/installer.sh`) : chaque apt-get attend que ni apt-get, apt,
+dpkg ni unattended-upgrades ne tournent et qu'aucun verrou d'apt ou de dpkg ne
+soit tenu (message toutes les 10 s, qui le tient ; au plus `ATTENTE_APT_MAX_S`,
+20 min, puis ÉCHEC et arrêt) ; le NVIDIA Container Toolkit installé, nvidia-ctk
+introuvable (ou apt-get en échec) : ÉCHEC avec la raison, arrêt net.
+`test_installateur_apt` exécute ces fonctions avec de faux apt-get, pgrep et
+fuser.
+
+### 25.6 Le rejeu de cet essai
+
+`test_rejeu_1325_complet` : la scène T1, le carton rouge de 0,5 kg pris, la
+ligne des mains de l'essai (1,05 cm, 8,8 cm), le modèle recalé, la marche à
+0,37 m/s comme à l'essai, la verticale moins le buste penché en marchant. Au
+journal, le serrage dimensionné (17,6 N faudraient, 7,5 obtenus, il ne tient
+qu'à 0,05 m/s) ; deux redressements, demandés depuis le torse seul (+3,5°
+depuis le torse, +1,3° depuis la verticale), les paumes à -8,2° de leur pose
+(budget 10°) ; jamais plus de 4,4° en marchant, ni alerte ni port interrompu ;
+posé sur le plateau du poste A, 1 trié. À 0,15 m/s : un seul redressement, posé
+de même. Le robot simulé ne rend pas l'à-coup de l'arrêt (§25.4) : avec la
+règle d'avant, il porte aussi ce carton ; la preuve du déclenchement est donc
+sur les lectures de l'essai (`test_redressement_1325`).
+
+Ne change pas : JointSafetyGuard, GardienProximite, VLAService, les plafonds
+de couple (la réserve du serrage contre le basculement s'ajoute en dessous), le
+facteur 2 et μ 0,8 (le serrage d'après le poids reste le minimum), la marge
+jugée base arrêtée, la détection de rotation (6° revérifiés à l'arrêt, 10° des
+mains), le redressement à 3° sur les deux lectures, « pas de prise à
+l'aveugle », le refus de calibration hors de [0,85 ; 1,15], le poids qui chute,
+les tolérances de la ligne des mains à la prise (`rayon_contact_main_m`, trois
+fois optimiste d'après ces essais : à revoir à part, car le corriger refuserait
+toutes les prises en pendule).
