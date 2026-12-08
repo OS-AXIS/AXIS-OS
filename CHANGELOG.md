@@ -10,6 +10,37 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### La base à 0,15 m/s pendant le port, un carton tenu
+
+- `ReglagesPrise.vitesse_port_max_m_s` (0,15 m/s), rendu par
+  `ManipulationService.vitesse_max_marche()` tant qu'un objet est entre les
+  mains (None sinon), et appliqué par `LocomotionService.plafond_marche`
+  (None par défaut) : la translation de toute consigne ramenée au plafond, sa
+  direction et la rotation gardées, un plafond illisible arrête la base
+  (statistique `plafonnees_marche`). Branché dans le banc GPU T1 ; les autres
+  déplacements gardent leur vitesse. Détail dans
+  docs/validation_port_carton.md, §26.
+
+### Point ouvert, à traiter avant tout essai sur vrai robot : `rayon_contact_main_m`
+
+- `ReglagesPrise.rayon_contact_main_m` (2 cm, avec `frottement_main` 1,0) fixe le
+  frottement en rotation des mains que supposent les tolérances de la prise
+  (`tolerances_cg` : la ligne des mains à 1,45 cm au plus du centre de gravité
+  en profondeur, à 8,3 cm au plus au-dessus). Les essais GPU des 5 et
+  8 décembre 2026 en mesurent trois fois moins : 6,4 mm, soit 0,0085 N·m par
+  newton de serrage lu par l'OS (docs/validation_port_carton.md, §25).
+- Conséquences sur la prise en pendule : les tolérances sont trois fois trop
+  larges. Avec le frottement mesuré, 0,46 cm en profondeur, moins que l'erreur
+  de l'OS sur la ligne des mains à ces essais (0,75 cm : 0,3 vu pour 1,05 à
+  13 h 25) ; une prise acceptée peut donc laisser au couple du poids presque
+  tout le frottement (82 % à 13 h 25), et la marche le fait basculer. En
+  hauteur, 2,7 cm, sous la marge du pendule (`marge_pendule_m`, 3 cm) :
+  corrigé tel quel, le rayon ferait refuser toutes les prises en pendule.
+- À faire : mesurer le frottement en rotation des vraies mains sur le carton,
+  revoir le critère de la prise en pendule (sous la ligne des mains, le poids
+  ramène le carton ; c'est la poussée de la marche qui compte), et l'estimation
+  de la ligne des mains par l'OS.
+
 ### Essai GPU du 8 décembre 2026, 13 h 25 : le carton qui bascule en marchant, le redressement plus tôt, l'installateur
 
 Détail dans docs/validation_port_carton.md, §25.
