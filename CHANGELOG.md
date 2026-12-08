@@ -10,6 +10,18 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### CI : délai à 90 minutes, la suite en quatre lots parallèles
+
+- Délai du job de tests porté à 90 minutes (la suite entière a pris 59 min
+  26 s sur un runner lent, pour une limite de 60).
+- La suite répartie en quatre lots parallèles de durées voisines (matrice
+  « tests (lot k/4) », sur push et pull request ; un lot qui échoue n'arrête
+  pas les autres) : `AXIS_OS_LOT=k/N` ne lance que le k-ième des N lots
+  (`test/conftest.py`, durées des scripts longs dans `test/durees_tests.txt`).
+  Sans `AXIS_OS_LOT`, `pytest test/` lance toujours toute la suite.
+  `test_lots_ci` vérifie que les lots forment la suite entière, sans doublon
+  ni oubli. Aucun test retiré ni allégé.
+
 ### Essai GPU du 5 décembre 2026, 16 h 16 : la caméra devant le plateau, la montée surveillée, le cap tenu à l'insertion
 
 Détail dans docs/validation_port_carton.md, §24.

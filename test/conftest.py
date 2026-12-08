@@ -118,6 +118,42 @@ class FichierScript(pytest.File):
                                        marqueurs=_marqueurs_declares(self.path))
 
 
+DUREES = Path(__file__).with_name("durees_tests.txt")
+
+
+def repartir(noms, n):
+    """Les scripts `noms` répartis en n lots (listes) de durées voisines : les
+    plus longs d'abord (test/durees_tests.txt ; 1 s pour un script absent),
+    chacun dans le lot le moins chargé. Chaque script dans un seul lot,
+    toujours le même pour la même liste."""
+    durees = {}
+    for ligne in DUREES.read_text(encoding="utf-8").splitlines():
+        champs = ligne.split("#")[0].split()
+        if len(champs) == 2:
+            durees[champs[0]] = float(champs[1])
+    lots, charges = [[] for _ in range(n)], [0.0] * n
+    for nom in sorted(noms, key=lambda x: (-durees.get(x, 1.0), x)):
+        k = min(range(n), key=lambda j: (charges[j], j))
+        lots[k].append(nom)
+        charges[k] += durees.get(nom, 1.0)
+    return lots
+
+
+def pytest_collection_modifyitems(config, items):
+    """La CI lance la suite en lots parallèles (.github/workflows/tests.yml) :
+    avec AXIS_OS_LOT=k/N, seuls les scripts du k-ième des N lots tournent ici
+    (repartir) ; sans, tous."""
+    lot = os.environ.get("AXIS_OS_LOT")
+    if not lot:
+        return
+    m = re.fullmatch(r"(\d+)/(\d+)", lot.strip())
+    if not m or not 1 <= int(m.group(1)) <= int(m.group(2)):
+        raise pytest.UsageError(f"AXIS_OS_LOT={lot!r} : attendu k/N, 1 ≤ k ≤ N")
+    garder = set(repartir([i.path.name for i in items], int(m.group(2)))[int(m.group(1)) - 1])
+    config.hook.pytest_deselected(items=[i for i in items if i.path.name not in garder])
+    items[:] = [i for i in items if i.path.name in garder]
+
+
 def pytest_pycollect_makemodule(module_path, parent):
     """Remplace le module Python ordinaire par un FichierScript.
 

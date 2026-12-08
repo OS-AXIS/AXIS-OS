@@ -1,0 +1,42 @@
+# Durée des scripts de test longs, en secondes, dans la CI (runner GitHub
+# ubuntu-24.04, la suite en quatre lots, 8 décembre 2026 : l'horodatage du
+# journal de chaque lot), pour répartir la suite en lots parallèles de durées
+# voisines (test/conftest.py, AXIS_OS_LOT ; .github/workflows/tests.yml). Un
+# script absent compte pour 1 s : un nouveau script long s'ajoute ici, sinon
+# son lot dure plus que les autres. Tous les scripts tournent, listés ici ou
+# non.
+
+test_campagne_cartons.py 525
+test_exemples_sdk.py 152
+test_heavy_integration.py 132
+test_tri_pile_graines.py 125
+test_prise_mesuree.py 99
+test_ultimate_stress.py 93
+test_sdk_services_haut_niveau.py 92
+test_port_trop_lourd.py 90
+test_sdk_pick_planifie.py 79
+test_desserrage_port.py 74
+test_calibration_couples.py 69
+test_lieux_zones.py 68
+test_observation_carton.py 65
+test_depose_limite_portee.py 60
+test_contact_geometrique.py 59
+test_force_main.py 56
+test_redressement_1616.py 56
+test_sdk_revue.py 56
+test_port_sans_derive.py 50
+test_suivi_personne.py 43
+test_carton_pousse.py 41
+test_vue_plateau_1616.py 38
+test_redressement_port.py 36
+test_sdk_animations.py 31
+test_poids_qui_chute.py 30
+test_prise_pendule.py 30
+test_repose_sure.py 30
+test_calibration_charge.py 28
+test_mission_lock.py 28
+test_suivi_personne_bac_a_sable.py 24
+test_tri_pile_logicielle.py 24
+test_energie_sante.py 23
+test_rejeu_0412_complet.py 23
+test_playstore_sandbox_isolation.py 22

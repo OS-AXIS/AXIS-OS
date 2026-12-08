@@ -18,11 +18,20 @@ permissions:
 
 jobs:
   tests:
+    # La suite répartie en quatre lots parallèles de durées voisines
+    # (test/conftest.py, AXIS_OS_LOT ; test/durees_tests.txt) : chaque script
+    # dans un seul lot, tous lancés (test_lots_ci). Entière, elle prenait de 42
+    # à 59 minutes selon la machine (8 décembre 2026) ; un lot, le quart.
+    name: tests (lot ${{ matrix.lot }}/4)
     runs-on: ubuntu-24.04
-    # La suite prend de 33 à 43 minutes selon la machine (25 novembre 2026) ;
-    # au-delà de 60, quelque chose est bloqué et il vaut mieux échouer que
-    # d'occuper la machine. Découper la suite en plusieurs jobs : plus tard.
-    timeout-minutes: 60
+    strategy:
+      # Un lot qui échoue n'arrête pas les autres : tous les échecs se voient.
+      fail-fast: false
+      matrix:
+        lot: [1, 2, 3, 4]
+    # Au-delà de 90 minutes, quelque chose est bloqué et il vaut mieux échouer
+    # que d'occuper la machine.
+    timeout-minutes: 90
     steps:
       # Actions épinglées par leur empreinte de commit, pas par un tag : un
       # tag peut être déplacé vers un autre code, une empreinte non.
@@ -46,5 +55,7 @@ jobs:
 
       # -rs affiche la raison de chaque test sauté ; aujourd'hui, aucun ne
       # l'est.
-      - name: Lancer la suite de tests
+      - name: Lancer la suite de tests (un lot)
+        env:
+          AXIS_OS_LOT: "${{ matrix.lot }}/4"
         run: python -m pytest test/ -rs
