@@ -39,6 +39,63 @@ etape() { printf '\n\033[1;34m== %s ==\033[0m\n' "$*"; }
 # « dans » lance une commande dans le conteneur ; « dans_root », en root.
 dans() { sudo docker exec "$CONTENEUR" "$@"; }
 dans_root() { sudo docker exec -u root "$CONTENEUR" "$@"; }
+# Le gestionnaire de paquets d'Ubuntu occupé : la mise à jour automatique
+# (unattended-upgrades), un apt-get, un apt ou un dpkg qui tourne, ou l'un de
+# leurs verrous tenu. Affiche qui. Constaté le 8 décembre 2026 sur une machine
+# louée neuve : « Could not get lock /var/lib/apt/lists/lock … held by process
+# (apt-get) », un apt-get update lancé par Ubuntu au démarrage, que l'attente
+# sur le seul verrou de dpkg ne voyait pas.
+apt_occupe() {
+  local p_ v_
+  for p_ in unattended-upgr apt-get apt dpkg; do
+    if [ "$p_" = unattended-upgr ]; then pgrep -f "$p_" >/dev/null 2>&1 || continue
+    else pgrep -x "$p_" >/dev/null 2>&1 || continue; fi
+    echo "$p_"; return 0
+  done
+  for v_ in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock \
+            /var/cache/apt/archives/lock; do
+    if sudo fuser "$v_" >/dev/null 2>&1; then echo "verrou $v_"; return 0; fi
+  done
+  return 1
+}
+# Attend que le gestionnaire de paquets soit libre, plutôt que d'interrompre
+# une mise à jour (des paquets à moitié installés) ; au plus ATTENTE_APT_MAX_S,
+# (20 min par défaut), puis échec net : on ne continue jamais sur un apt-get
+# qui n'a pas tourné.
+attendre_apt() {
+  local debut=$SECONDS qui max="${ATTENTE_APT_MAX_S:-1200}"
+  while qui=$(apt_occupe); do
+    if (( SECONDS - debut >= max )); then
+      echo "ÉCHEC : le gestionnaire de paquets d'Ubuntu est toujours occupé ($qui) après"
+      echo "  $((max / 60)) min. Relance ce script plus tard (il reprend où il en était)."
+      exit 1
+    fi
+    echo "  mises à jour d'Ubuntu en cours ($qui) — attente (10 s, au plus $((max / 60)) min)…"
+    sleep 10
+  done
+}
+# NVIDIA Container Toolkit, depuis le dépôt apt signé de NVIDIA, puis Docker
+# configuré pour lui. Chaque commande vérifiée : un apt-get qui échoue, ou
+# nvidia-ctk absent après l'installation, arrête l'installateur net, avec un
+# message (constaté le 8 décembre 2026 : apt-get bloqué par un autre, puis
+# « nvidia-ctk: command not found »).
+installer_toolkit() {
+  curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey \
+    | sudo gpg --dearmor --yes -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
+  curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list \
+    | sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' \
+    | sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list >/dev/null
+  attendre_apt
+  sudo apt-get update -qq \
+    || { echo "ÉCHEC : apt-get update (dépôt du NVIDIA Container Toolkit)."; exit 1; }
+  sudo apt-get install -y -qq nvidia-container-toolkit \
+    || { echo "ÉCHEC : installation du NVIDIA Container Toolkit (apt-get)."; exit 1; }
+  command -v nvidia-ctk >/dev/null 2>&1 \
+    || { echo "ÉCHEC : nvidia-ctk introuvable après l'installation du NVIDIA Container"
+         echo "  Toolkit : Docker n'aurait pas le GPU. Relance ce script."; exit 1; }
+  sudo nvidia-ctk runtime configure --runtime=docker
+  sudo systemctl restart docker
+}
 
 etape "1/9 GPU et pilote"
 # Mises à jour automatiques d'Ubuntu coupées, parce qu'elles ont déjà privé
@@ -57,11 +114,7 @@ sudo systemctl disable --now --no-reload unattended-upgrades apt-daily.timer \
 # paquets d'Ubuntu (constaté sur une machine neuve : « Could not get lock …
 # held by unattended-upgr »). On attend qu'elle finisse plutôt que de
 # l'interrompre, ce qui pourrait laisser des paquets à moitié installés.
-while pgrep -f unattended-upgr >/dev/null 2>&1 \
-      || sudo fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1; do
-  echo "  mise à jour automatique d'Ubuntu en cours — attente (10 s)…"
-  sleep 10
-done
+attendre_apt
 # Si cette mise à jour a touché le pilote NVIDIA, nvidia-smi (l'outil de
 # diagnostic du pilote) ne voit plus le GPU : il faut redémarrer la machine.
 if ! nvidia-smi -L >/dev/null 2>&1; then
@@ -86,11 +139,7 @@ done
 # Constaté sur la même machine : une mise à jour automatique a repris le
 # verrou d'apt après l'attente de l'étape 1. On attend donc à nouveau, juste
 # avant d'installer.
-while pgrep -f unattended-upgr >/dev/null 2>&1 \
-      || sudo fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1; do
-  echo "  mise à jour automatique d'Ubuntu en cours — attente (10 s)…"
-  sleep 10
-done
+attendre_apt
 # Docker est installé par get.docker.com, choix réexaminé et maintenu en
 # connaissance de cause lors d'un audit de sécurité (2026-10-10) :
 # c'est le script d'installation OFFICIEL de Docker, servi en HTTPS, qui
@@ -110,14 +159,7 @@ fi
 # capabilities: [[gpu]] »). En cas d'échec, on installe le toolkit depuis le
 # dépôt apt signé de NVIDIA, puis on refait le test.
 if ! sudo docker run --rm --gpus all ubuntu:22.04 nvidia-smi -L >/dev/null 2>&1; then
-  curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey \
-    | sudo gpg --dearmor --yes -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
-  curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list \
-    | sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' \
-    | sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list >/dev/null
-  sudo apt-get update -qq && sudo apt-get install -y -qq nvidia-container-toolkit
-  sudo nvidia-ctk runtime configure --runtime=docker
-  sudo systemctl restart docker
+  installer_toolkit
   sudo docker run --rm --gpus all ubuntu:22.04 nvidia-smi -L \
     || { echo "ÉCHEC : Docker ne voit toujours pas le GPU."; exit 1; }
 fi
@@ -125,9 +167,9 @@ fi
 # suivante, d'où les sudo), puis on installe Git LFS pour les politiques de
 # l'étape 6 et gh pour le clonage de l'étape 3.
 sudo usermod -aG docker "$USER" 2>/dev/null || true
-command -v git-lfs >/dev/null || sudo apt-get install -y -qq git-lfs
+command -v git-lfs >/dev/null || { attendre_apt; sudo apt-get install -y -qq git-lfs; }
 # ffmpeg : la version réduite de la vidéo (recuperer_t1.sh).
-command -v ffmpeg >/dev/null || sudo apt-get install -y -qq ffmpeg
+command -v ffmpeg >/dev/null || { attendre_apt; sudo apt-get install -y -qq ffmpeg; }
 # gh récent, depuis le dépôt apt officiel de GitHub (cli.github.com). Le gh
 # d'Ubuntu 22.04 (2.4) ne retrouve pas les releases brouillons (download,
 # upload) et ne connaît pas --git-protocol (constaté le 2026-10-28). La clé
@@ -159,7 +201,9 @@ if ! gh_recent; then
   rm -f "$CLE"
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
     | sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null
-  sudo apt-get update -qq && sudo apt-get install -y -qq gh
+  attendre_apt
+  sudo apt-get update -qq || { echo "ÉCHEC : apt-get update (dépôt de gh)."; exit 1; }
+  sudo apt-get install -y -qq gh
   gh_recent || { echo "ÉCHEC : gh récent non installé ($(gh --version 2>/dev/null | head -1))."; exit 1; }
 fi
 

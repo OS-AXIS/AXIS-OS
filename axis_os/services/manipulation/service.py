@@ -100,7 +100,8 @@ from .prise import (
     CalibrationCouples, MesuresBras, ReglagesPrise, cibles_mains, distance_ideale,
     ecart_ligne_cg, efforts_valides, gain_coude, garde_plateau, hauteur_prise, main_retenue,
     poids_pese,
-    positions_valides, resoudre, signal_contact, tolerances_cg,
+    positions_valides, resoudre, serrage_basculement, signal_contact, tolerances_cg,
+    vitesse_qui_tient,
 )
 
 
@@ -2861,7 +2862,8 @@ class ManipulationService(IService):
                         f"serrage d'après le poids : G {self.force_serrage['left']:.1f} N, D "
                         f"{self.force_serrage['right']:.1f} N par main pour "
                         f"{self.poids_carton:.1f} N de poids (requis "
-                        f"{self.serrage_requis:.1f}, visé {self.serrage_vise:.1f})")
+                        f"{self.serrage_requis:.1f}, visé {self.serrage_vise:.1f}) ; "
+                        f"{self._bilan_basculement()}")
                 self.stats["prises"] += 1
                 self._lever_exemption()
                 self._ramener()
@@ -2902,7 +2904,8 @@ class ManipulationService(IService):
     def _serrer_selon_poids(self, tau: Dict[str, float]):
         """En haut du levage : le serrage requis d'après le poids pesé
         (poids_carton), securite_serrage × poids / (2 frottement_serrage), visé avec
-        marge_serrage_n de plus (ReglagesPrise), monté peu à peu, la face
+        marge_serrage_n de plus (ReglagesPrise), ou plus pour retenir le
+        basculement de la marche (serrage_basculement), monté peu à peu, la face
         commandée jusqu'à `penetration_poids_max_m` dans la face touchée,
         seulement si aucune articulation des deux bras n'est à moins de 0,3
         N·m de son plafond (plafonds inchangés). True : visé atteint, ou
@@ -2924,13 +2927,21 @@ class ManipulationService(IService):
         poids = max(0.0, self.poids_carton)
         self.serrage_requis = r.securite_serrage * poids / (2.0 * r.frottement_serrage)
         self.serrage_vise = self.serrage_requis + r.marge_serrage_n
+        # Plus, contre le basculement que la marche excite : le visé d'après le
+        # poids reste un minimum (ReglagesPrise, serrage_basculement).
+        cible = max(self.serrage_vise, min(r.serrage_bascule_max_n, serrage_basculement(
+            r, poids, *self._ligne_cg_au_pire())))
         forces = self._mesurer_forces(tau)
         if forces is None:
             return None
-        manque = [c for c in self._ROULIS if forces[c] < self.serrage_vise]
+        manque = [c for c in self._ROULIS if forces[c] < cible]
         avance = False
-        if self._marge_plafonds(tau):
-            for cote in manque:
+        # Au-delà du visé d'après le poids, contre le basculement : plus de marge
+        # aux plafonds (marge_plafonds_bascule_nm), que la posture de port et la
+        # marche prendront.
+        marges = (self._marge_plafonds(tau), self._marge_plafonds(tau, r.marge_plafonds_bascule_nm))
+        for cote in manque:
+            if marges[forces[cote] >= self.serrage_vise]:
                 if self._delta[cote] + r.pas_serrage_max_m <= self._delta_max_poids[cote]:
                     self._delta[cote] += r.pas_serrage_max_m
                     self._garder_borne(cote)
@@ -2948,17 +2959,42 @@ class ManipulationService(IService):
         suffit = not avance and min(forces.values()) >= self.serrage_requis
         return True if not manque or suffit else None
 
+    def _ligne_cg_au_pire(self) -> Tuple[float, float]:
+        """La ligne des mains vue au serrage (ligne_cg : en profondeur, en
+        hauteur), éloignée du centre de gravité de la plus grande erreur de
+        l'OS sur les essais GPU (erreur_cg_prof_m, erreur_cg_haut_m)."""
+        prof, haut = self.ligne_cg or (0.0, 0.0)
+        return abs(prof) + self.r.erreur_cg_prof_m, abs(haut) + self.r.erreur_cg_haut_m
+
+    def _bilan_basculement(self) -> str:
+        """Pour le journal : le serrage qui retiendrait le basculement de la
+        marche, et, s'il n'est pas atteint, jusqu'à quelle vitesse de marche
+        le serrage obtenu le retient."""
+        r, poids = self.r, max(0.0, self.poids_carton or 0.0)
+        prof, haut = self._ligne_cg_au_pire()
+        faut = serrage_basculement(r, poids, prof, haut)
+        obtenu = min(self.force_serrage.values())
+        texte = (f"contre le basculement de la marche, il faudrait {faut:.1f} N par main (ligne "
+                 f"des mains au pire à {100 * prof:.1f} cm du centre de gravité en profondeur, "
+                 f"{100 * haut:.1f} en hauteur)")
+        if obtenu >= faut:
+            return texte + " : atteint"
+        v = vitesse_qui_tient(r, poids, prof, haut, obtenu)
+        return texte + (f" : {obtenu:.1f} N obtenus dans les plafonds des bras (au plus "
+                        f"{r.serrage_bascule_max_n:g} N, à {r.marge_plafonds_bascule_nm:g} N·m "
+                        f"d'eux), il ne le retient qu'en marchant à {v:.2f} m/s au plus")
+
     def _garder_borne(self, cote: str) -> None:
         """La borne du serrage (_delta_max, celle que la correction
         d'inclinaison ne dépasse pas) suit le serrage d'après le poids : sans
         quoi cette correction, plafonnée à l'ancienne borne, desserrerait."""
         self._delta_max[cote] = max(self._delta_max.get(cote, 0.0), self._delta[cote])
 
-    def _marge_plafonds(self, tau: Dict[str, float]) -> bool:
+    def _marge_plafonds(self, tau: Dict[str, float], marge: float = 0.3) -> bool:
         """Serrer plus ? Seulement si AUCUNE articulation des deux bras n'est
-        à moins de 0,3 N·m de son plafond (_limite_effort, inchangé) : le
+        à moins de `marge` N·m de son plafond (_limite_effort, inchangé) : le
         serrage d'une main charge aussi l'autre, à travers l'objet."""
-        return all(abs(tau[j]) <= self._limite_effort(j) - 0.3
+        return all(abs(tau[j]) <= self._limite_effort(j) - marge
                    for c in self._ROULIS for j in self._BRAS_COTE[c] if j in tau)
 
     def _trop_lourd(self) -> str:
@@ -4096,8 +4132,13 @@ class ManipulationService(IService):
             verticales = [y for _, _, y in lus if y is not None]
             med_v = float(np.median(verticales)) if verticales else None
             seuil_r = r.rotation_redressement_deg + self._marge_redressement
-            if abs(med) < seuil_r or (
-                    med_v is not None and (abs(med_v) < seuil_r or med * med_v < 0.0)):
+            # Les deux lectures au seuil, ou celle depuis l'axe du torse seule à
+            # rotation_redressement_torse_deg : en marchant, le buste penche en
+            # arrière, la verticale lit moins (ReglagesPrise, redressement). De
+            # sens contraire, rien.
+            if abs(med) < seuil_r or (med_v is not None and (
+                    med * med_v < 0.0 or abs(med_v) < seuil_r
+                    and abs(med) < r.rotation_redressement_torse_deg + self._marge_redressement)):
                 return ""
             if r.redressement_max_deg + math.copysign(1.0, med) * self._redresse_deg \
                     < abs(med) - r.redressee_deg:
