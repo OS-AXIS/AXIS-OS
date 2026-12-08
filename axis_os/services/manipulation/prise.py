@@ -346,7 +346,12 @@ class ReglagesPrise:
     # toute table : test_port_1205). Vu
     # tourné de `rotation_redressement_deg` (médiane de ses lectures sur
     # `fenetre_redressement_s`, depuis le torse ET depuis la verticale, dans
-    # le même sens), la base s'arrête ; à l'arrêt (mêmes délais que la
+    # le même sens ; ou depuis l'axe du torse seul, où les mains sont figées,
+    # de `rotation_redressement_torse_deg`, la verticale pas de sens contraire :
+    # en marchant, le buste penche en arrière et la verticale lit moins,
+    # essai GPU du 8 décembre 2026, 13 h 25 : 2,2° de moins, elle a retardé
+    # le redressement de 1,2 s, le carton passé de +4,4 à +8,7°), la base
+    # s'arrête ; à l'arrêt (mêmes délais que la
     # revérification), la rotation relue ; à `redressee_deg` près (ou les
     # deux lectures en sens contraire), rien : la marche le balançait ; sous
     # rotation_vue_max_deg, les deux mains tournent ensemble autour de leur
@@ -362,6 +367,7 @@ class ReglagesPrise:
     # rotation_vue_max_deg et tout le reste ne changent pas : au seuil, c'est
     # l'alerte, revérifiée à l'arrêt, et jamais de redressement.
     rotation_redressement_deg: float = 3.0
+    rotation_redressement_torse_deg: float = 3.5
     fenetre_redressement_s: float = 1.0
     vitesse_redressement_deg_s: float = 3.0
     attente_redressement_s: float = 0.5
@@ -486,6 +492,46 @@ class ReglagesPrise:
     penetration_poids_max_m: float = 0.06
     duree_serrage_poids_max_s: float = 3.0
     cede_max_m: float = 0.01
+    # Serrage contre le basculement de la marche (essais GPU du 5 décembre
+    # 2026, 10 h 40 et 16 h 16, et du 8 décembre, 13 h 25) : tenu en pendule,
+    # le carton glisse entre les paumes à chaque pas (+0,31, +0,32 puis
+    # +1,2°/s), d'autant plus vite que le frottement en rotation des mains
+    # laisse peu au-delà du couple de son poids (à 13 h 25, 82 % pris par
+    # lui). Ce frottement, 2 × ⅔ μ N r (frottement_main, N le serrage par main
+    # mesuré par l'OS), y vaut 0,0085 N·m par N : rayon_contact_port_m
+    # (rayon_contact_main_m, qui règle les tolérances de la prise, en donne
+    # trois fois plus). Contre lui : le poids à e de la ligne des mains en
+    # profondeur, m g e, et la poussée des pas, m a d, la ligne à d au-dessus
+    # du centre de gravité ; a vaut poussee_marche_m_s2 dès
+    # vitesse_poussee_pleine_m_s, proportionnelle à la vitesse en deçà (le
+    # robot simulé, calé sur ces trois essais). e et d : ceux que l'OS voit au
+    # serrage, plus sa plus grande erreur sur ces essais (juge, 13 h 25 :
+    # +0,3 cm vus pour 1,05, +5,9 pour 8,8). En haut du levage, le serrage
+    # visé est le plus grand de celui d'après le poids, qui reste un minimum,
+    # et de celui-ci (serrage_basculement), dans les mêmes plafonds de couple
+    # et la même borne ; au-delà du visé d'après le poids, seulement tant
+    # qu'aucune articulation des bras n'est à moins de marge_plafonds_bascule_nm
+    # de son plafond (0,3 N·m pour le poids) : la posture de port, la marche
+    # et le resserrage prennent cette réserve (GPU, 13 h 25, au port, au
+    # serrage d'après le poids : le tangage du poignet droit à 0,74 N·m de son
+    # plafond base arrêtée, 0,16 en marchant ; les poignets prennent 0,55 à
+    # 1,2 N·m en marchant ; robot simulé, serré à 0,3 N·m de ses plafonds : un
+    # poignet les passe aux premiers pas, consigne desserrée, mains écartées de
+    # 6 mm, port interrompu ; à 1 N·m, plus de quoi resserrer après un vrai
+    # desserrage ; à 1,5, rien de tel, ni rien au-delà du poids pour le carton
+    # de T1 tenu en pendule), et jamais au-delà de serrage_bascule_max_n par main, le
+    # serrage que les bras tiennent à leurs plafonds en posture de port (GPU,
+    # essai du 3 décembre 2026, 8 h 30 : 10,75 N mesurés, §19.2 ; plus serré
+    # en haut du levage, la posture de port les y mettrait au-delà). S'ils
+    # l'arrêtent avant, le journal dit jusqu'à quelle vitesse de marche le
+    # serrage obtenu retient le basculement (vitesse_qui_tient).
+    rayon_contact_port_m: float = 0.0064
+    marge_plafonds_bascule_nm: float = 1.5
+    serrage_bascule_max_n: float = 10.7
+    poussee_marche_m_s2: float = 2.4
+    vitesse_poussee_pleine_m_s: float = 0.30
+    erreur_cg_prof_m: float = 0.008
+    erreur_cg_haut_m: float = 0.03
     # Au port, les mains gardent leur serrage : la consigne desserrée par un
     # plafond est rendue dès que les bras le permettent ; si les mains
     # mesurées s'écartent de plus de ecart_face_port_m de leur place au
@@ -766,6 +812,31 @@ def couple_retenu(r: "ReglagesPrise", force_n: float) -> float:
     les joint, serrées de `force_n` chacune : leur frottement en rotation
     (voir ReglagesPrise, basculement)."""
     return 2.0 * (2.0 / 3.0) * r.frottement_main * max(0.0, force_n) * r.rayon_contact_main_m
+
+
+def serrage_basculement(r: "ReglagesPrise", poids_n: float, prof_m: float, haut_m: float
+                        ) -> float:
+    """Serrage par main (N, mesuré par l'OS) dont le frottement en rotation
+    (rayon_contact_port_m) retient un carton de `poids_n` contre le couple de
+    son poids, la ligne des mains à `prof_m` de son centre de gravité en
+    profondeur, et la poussée des pas à pleine vitesse, à `haut_m` au-dessus
+    (ReglagesPrise, serrage contre le basculement de la marche)."""
+    couple = poids_n * abs(prof_m) + poids_n / 9.81 * r.poussee_marche_m_s2 * abs(haut_m)
+    return couple / (2.0 * (2.0 / 3.0) * r.frottement_main * r.rayon_contact_port_m)
+
+
+def vitesse_qui_tient(r: "ReglagesPrise", poids_n: float, prof_m: float, haut_m: float,
+                      force_n: float) -> float:
+    """Vitesse de marche (m/s) jusqu'à laquelle un serrage de `force_n` par
+    main retient ce carton (serrage_basculement, la poussée des pas
+    proportionnelle à la vitesse jusqu'à vitesse_poussee_pleine_m_s) :
+    math.inf à toute vitesse, 0 pas même à l'arrêt."""
+    reste = 2.0 * (2.0 / 3.0) * r.frottement_main * force_n * r.rayon_contact_port_m \
+        - poids_n * abs(prof_m)
+    if reste <= 0.0:
+        return 0.0
+    part = reste / max(1e-9, poids_n / 9.81 * r.poussee_marche_m_s2 * abs(haut_m))
+    return math.inf if part >= 1.0 else part * r.vitesse_poussee_pleine_m_s
 
 
 def poids_pese(lectures: Iterable[float], part_ecartee: float) -> Tuple[float, float]:
