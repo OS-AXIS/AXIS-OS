@@ -198,3 +198,130 @@ Vérifié par `test/test_effecteur.py` : le profil, chaque ligne du premier
 tableau, l'essai de réponse sur le HAL (un doigt figé est nommé), la prise
 refusée et le robot qui marche toujours, les paumes qui prennent comme avant,
 le code du SDK, les bancs. Aucun test existant modifié ; tous verts.
+
+## 7. Étape 3a : la prise Dex3-1 mesurée avant l'essai de 4 m (banc statique W7)
+
+Condition posée à l'essai de 4 m : sur un banc statique Isaac Sim, la prise
+Dex3-1 doit retenir, au-delà du couple de son poids, au moins deux poussées de
+pas (2 × 0,13 N·m, docs/validation_port_carton.md §27.2), dans les deux sens,
+au serrage que l'OS commande au port ; si deux prises passent, la plus grande
+marge ; aucune : rapport chiffré avant la prise B.
+
+### 7.1 Ce que la main Dex3-1 permet (URDF et maillages unitree_ros, BSD-3)
+
+- **Le pouce dépasse toujours de la paume** : d'au moins 3,7 cm au-delà de sa
+  face, dans toutes les poses qui ne le font pas entrer dans la paume (9,7 cm
+  dans la pose ouverte de l'étape 1). Une paume ne touche une face à plat que
+  si le pouce passe au-delà d'une arête de l'objet. « Serrer entre paumes »
+  (§6) se fait donc pouce derrière une arête.
+- **Index et majeur se plient dans le plan de la paume** : paume contre un
+  flanc, leur bout reste à sa hauteur et appuie sur le flanc ; il ne passe
+  jamais sous le fond.
+- **« Doigts sous l'arête » ne se fait pas tel quel** : le carton serré ne
+  bouge plus dans les mains, le lever ne change rien, et pendant le serrage
+  il est posé sur la table : rien des mains n'est plus bas que son fond. Il y
+  faut une reprise (prise B, plus tard) ou un carton qui dépasse du bord.
+  Main tournée doigts vers le bas : hors d'atteinte (poignet à 1,56 rad pour
+  une butée à 1,61, et dans 2 positions sur 9 seulement).
+
+### 7.2 Les deux prises mesurées (`dex3.PRISES`)
+
+| | A | A' |
+|---|---|---|
+| la paume | à plat sur le flanc | à plat sur le haut du flanc |
+| le pouce | derrière l'arête côté robot, tourné vers l'intérieur (0 ; −0,30 ; 0,09 rad) | au-dessus de l'arête du haut, replié (−0,94 ; 0,90 ; 0,80 rad) |
+| jeu du pouce | tout le pouce à 3,56 cm le long de la paume ; face avant du carton à 4,6 cm : 1 cm | point le plus bas à 1,49 cm sous l'axe de la paume ; axe 2,5 cm au-dessus du carton : 1 cm |
+| contact | 4,1 cm de paume, centre à 6,63 cm | bande de 1,9 cm de haut, centre (4,33 ; −3,45) cm |
+| ligne des mains, carton de T1 | 7,7 cm derrière le centre de gravité | centrée sur lui |
+| couple du poids (0,5 kg) | 0,38 N·m, en permanence | ~0,05 N·m (e ≈ 1 cm, comme les paumes caoutchouc) |
+| atteignable (étude) | 18 positions sur 18, marges ≥ 0,14 rad | 9 sur 9, marges ≥ 0,40 rad |
+| commandée par | le banc : l'OS la refuse sur ce carton (tolerances_cg, 4,6 cm au plus) | le banc, puis l'OS (étape 3b) si elle est choisie |
+
+Estimation sans simulation (pression uniforme, 12 N par main, μ 0,8) : A
+retient ~0,13 N·m au-delà du poids (1,0 poussée), A' ~0,39 (3,0) ; à μ 1,2,
+0,39 et 0,61. Ordres de grandeur seulement : c'est ce que le banc mesure.
+
+### 7.3 Le banc W7 (`sim/validation/test_isaac_w7_dex3_prise.py`)
+
+Le G1 avec mains Dex3-1, debout et immobile (GR00T WBC), serre le carton de
+l'essai de 4 m (T1, 0,5 kg), posé sur un plateau devant lui
+(`banc_prise.poser_devant`, centre à 0,40 m), et :
+
+1. **contrôle l'outil de couple** : le carton posé, un couple croissant
+   autour de sa largeur doit le faire basculer sur son arête à m g p / 2
+   (0,49 N·m) à 20 % près ; sinon aucune mesure n'est dite (un couple qui
+   ne s'appliquerait pas ferait passer la prise à tort) ;
+2. pour **A puis A'**, et pour **trois serrages** (`niveaux_serrage`) :
+   - le **plancher** que l'OS vise d'après le poids : 7,13 N lus par main
+     (facteur 2, μ 0,8, plus 1 N) ;
+   - le **port** : ce que l'OS commande au port d'un carton tenu en pendule,
+     10,7 N lus au plus (`serrage_bascule_max_n`), moins si une articulation
+     des bras arrive à 1,5 N·m de son plafond (sa règle) ;
+   - **12 N vrais**, pour comparer ;
+
+   les mains à 8 puis 3 cm des flancs, la référence des couples prise mains
+   libres, le serrage atteint et tenu 1 s, le carton levé de 5 cm, puis
+   l'**essai de couple** : de 0, croissant de 0,1 N·m/s autour de la ligne des
+   mains jusqu'à ce que le carton ait tourné de 1° par rapport aux mains (ou
+   jusqu'à 1,5 N·m), ramené à 0, puis dans l'autre sens ; les consignes des
+   bras figées pendant l'essai, comme l'OS tient son serrage au port base
+   arrêtée. Le plus petit des deux sens est le couple **retenu au-delà du
+   poids** (le poids agit tout au long ; l'un des sens l'ajoute). Mains en
+   place et serrage atteint, un carton qui ne suit pas le levage, ou qui tourne
+   de plus de 1° dans les mains sous son seul poids, avant tout couple : 0
+   retenu (un résultat, pas une panne du banc ; c'est le risque de A).
+
+« Lu » : comme l'OS lit un serrage, la hausse des couples des bras depuis la
+fermeture, au point de contact de la prise (`prise.force_au_contact`, la
+fonction de `ManipulationService._force_main`), couples estimés comme ceux du
+G1 (`BruitCouples`, graine des bancs). « Vrai » : le rapport de contact PhysX,
+par main et par partie (paume, pouce, doigts) — la force des doigts mesurée.
+Les mains sont placées par la cinématique de l'OS sur l'URDF Dex3-1 (doigts
+compris), corrigée par les angles mesurés ; leur orientation, pour la rotation
+relative du carton, en vient aussi. Tout passe par le HAL, donc par le
+JointSafetyGuard (bras par GR00T WBC, doigts dans le même envoi).
+
+**Frottement des mains** : aucune donnée du constructeur ; 0,8 par défaut,
+celui que l'OS suppose (`frottement_serrage`), combiné au plus petit avec
+celui du carton (1,0) : μ = 0,8. `--frottement-mains 1.2` (celui des paumes
+caoutchouc des bancs) pour comparer.
+
+Lancer : `bash ~/AXIS-OS/deploy/machine_gpu/lancer_posture.sh --mains dex3 --prise`
+(~10 min simulées). Journal `dex3_prise_AAAAMMJJ_HHMM.log` : chaque mesure, le
+tableau, « PRISE POUR L'ESSAI DE 4 M : A' » (ou A, ou « AUCUNE (rapport avant
+B) »), « BANC STATIQUE DEX3 : MESURÉ » ou « NON MESURÉ » et pourquoi ; relevé
+`dex3_prise_….csv` (`banc_dex3_prise.COLONNES`) ; vidéo `dex3_prise.mp4`.
+
+### 7.4 Dans l'OS, sans rien changer aux paumes caoutchouc
+
+- `cinematique.ModeleBras(URDF_G1_29DOF_DEX3, main="hand_palm_link")` : les bras
+  jusqu'à la paume Dex3-1, ses doigts comptés dans sa masse (0,697 kg, dont
+  0,324 de doigts ; sans eux, 3,2 N de poids manqueraient à chaque bras), à
+  leur pose ; `au_contact(bout_m, bout_z_m)` : le point de contact décalé aussi
+  le long de la largeur de la paume (A').
+- `prise.force_au_contact` : la lecture d'un serrage par l'OS, sortie de
+  `ManipulationService._force_main` qui l'appelle, pour qu'un banc qui serre
+  lui-même lise comme l'OS.
+- Les bras des paumes caoutchouc, au bit près : points, orientations,
+  jacobiennes, couples de pesanteur, chaîne des pieds, sur 200 jeux d'angles
+  tirés au hasard, avant et après.
+
+### 7.5 Vérifié sans GPU (`test/test_banc_dex3_prise.py`)
+
+Les deux prises (jeux du pouce, doigts dans leurs limites, main droite en
+miroir) ; la main Dex3-1 de 0,697 kg ; les paumes caoutchouc inchangées ; une
+force connue au point de contact relue à 0,6 % ; A et A' atteignables au poste
+du banc (marges ≥ 0,3 rad, paume face au flanc à 3° près, pouce à sa place à
+4 mm près) ; l'essai de couple sur un glissement simulé (0,30 et 0,42 N·m
+retrouvés à 0,01 près) ; le contrôle de l'outil ; le choix selon la règle ; les
+369 envois de 28 consignes du banc, rejoués sur le HAL du pont, jamais refusés ;
+le lanceur.
+
+### 7.6 Ce que le banc ne dira pas, et la suite
+
+- Le frottement en rotation d'une paume à plat est celui de PhysX (quelques
+  points de contact, pas une pression répartie) ; le vrai robot reste le juge.
+- Le frottement réel des mains Dex3-1 n'est pas connu : 0,8, prudent.
+- Ensuite : étape 3b, la prise choisie dans l'OS (robot simulé d'abord, les
+  capteurs de pression jamais plus parfaits que les vrais), puis T1 ; l'essai
+  de 4 m (étape 4) seulement si le critère est tenu.

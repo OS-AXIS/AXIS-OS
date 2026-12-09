@@ -24,6 +24,18 @@
 #                                        (docs/validation_dex3.md) ; résultats
 #                                        dex3_posture_AAAAMMJJ_HHMM.log et .csv,
 #                                        dex3_posture.mp4
+#   --mains dex3 --prise                 le banc statique de la prise Dex3-1 (W7,
+#                                        test_isaac_w7_dex3_prise.py, étape 3a) :
+#                                        prises A et A', serrages du port de
+#                                        l'OS et 12 N, couple croissant jusqu'au
+#                                        glissement ; la condition de l'essai de
+#                                        4 m (docs/validation_dex3.md, §7) ;
+#                                        résultats dex3_prise_AAAAMMJJ_HHMM.log
+#                                        et .csv, dex3_prise.mp4
+#   --frottement-mains 1.2               avec --prise : frottement des mains
+#                                        Dex3-1 (0,8 par défaut, celui que l'OS
+#                                        suppose ; 1,2 : celui des paumes
+#                                        caoutchouc des bancs)
 #
 # Résultats dans ~/videos : posture_AAAAMMJJ_HHMM.log (journal, verdict
 # « BANC DE POSTURE : PASSÉ » ou « ÉCHOUÉ » et ses raisons),
@@ -33,19 +45,35 @@
 set -euo pipefail
 CONTENEUR="isim-isaac-sim-1"
 V=/isaac-sim/videos
-MAINS="paumes"; RECUPERER=""
+MAINS="paumes"; RECUPERER=""; PRISE=""; FROTTEMENT=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --mains) MAINS="${2:-}"; if [ $# -ge 2 ]; then shift 2; else shift; fi ;;
     --recuperer) RECUPERER=1; shift ;;
-    *) echo "Option inconnue : $1 (--mains paumes|dex3, --recuperer)"; exit 1 ;;
+    --prise) PRISE=1; shift ;;
+    --frottement-mains) FROTTEMENT="${2:-}"; if [ $# -ge 2 ]; then shift 2; else shift; fi ;;
+    *) echo "Option inconnue : $1 (--mains paumes|dex3, --prise, --frottement-mains, --recuperer)"
+       exit 1 ;;
   esac
 done
+if [ -n "$PRISE" ] && [ "$MAINS" != "dex3" ]; then
+  echo "Le banc statique de prise (--prise) est celui des mains Dex3-1 : --mains dex3 --prise"
+  exit 1
+fi
+if [ -n "$FROTTEMENT" ] && { [ -z "$PRISE" ] || ! [[ "$FROTTEMENT" =~ ^[0-9]+([.][0-9]+)?$ ]]; }; then
+  echo "--frottement-mains : un nombre (ex. 1.2), avec --mains dex3 --prise"
+  exit 1
+fi
 case "$MAINS" in
   paumes) TEST=test_isaac_w5_gr00t_posture.py; NOM=posture
           LOG=posture.log; FINI=posture.fini; CSV=posture.csv; MP4=posture.mp4 ;;
-  dex3)   TEST=test_isaac_w6_dex3_posture.py; NOM=dex3_posture
-          LOG=dex3_posture.log; FINI=dex3_posture.fini; CSV=dex3_posture.csv; MP4=dex3_posture.mp4 ;;
+  dex3)   if [ -n "$PRISE" ]; then
+            TEST=test_isaac_w7_dex3_prise.py; NOM=dex3_prise
+            LOG=dex3_prise.log; FINI=dex3_prise.fini; CSV=dex3_prise.csv; MP4=dex3_prise.mp4
+          else
+            TEST=test_isaac_w6_dex3_posture.py; NOM=dex3_posture
+            LOG=dex3_posture.log; FINI=dex3_posture.fini; CSV=dex3_posture.csv; MP4=dex3_posture.mp4
+          fi ;;
   *) echo "Mains inconnues : « $MAINS » (paumes ou dex3)"; exit 1 ;;
 esac
 if [ -z "$RECUPERER" ]; then
@@ -69,7 +97,8 @@ if [ -z "$RECUPERER" ]; then
   bash "$HOME/AXIS-OS/deploy/machine_gpu/copier_code.sh"
   sudo docker exec "$CONTENEUR" rm -f "$V/$LOG" "$V/$FINI" "$V/$CSV"
   # Détaché (docker exec -d) : une connexion SSH coupée n'arrête pas le banc.
-  sudo docker exec -d "$CONTENEUR" bash -c "mkdir -p $V && /isaac-sim/python.sh -u \
+  sudo docker exec -d -e AXIS_W7_FROTTEMENT_MAINS="$FROTTEMENT" "$CONTENEUR" \
+    bash -c "mkdir -p $V && /isaac-sim/python.sh -u \
     /isaac-sim/axis_os/$TEST > $V/$LOG 2>&1; touch $V/$FINI"
   echo "Banc lancé en arrière-plan (il continue même si tu te déconnectes)."
   sleep 3
@@ -92,5 +121,5 @@ if sudo docker exec "$CONTENEUR" test -f "$V/$FINI"; then
   echo "--- bilan ---"
   sed -n '/RÉSULTATS /,/Résultats :/p' "$HOME/videos/${NOM}_$H.log" 2>/dev/null
 else
-  echo "Le banc tourne encore. Reprendre : bash ~/AXIS-OS/deploy/machine_gpu/lancer_posture.sh --mains $MAINS --recuperer"
+  echo "Le banc tourne encore. Reprendre : bash ~/AXIS-OS/deploy/machine_gpu/lancer_posture.sh --mains $MAINS ${PRISE:+--prise }--recuperer"
 fi

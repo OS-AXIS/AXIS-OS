@@ -23,6 +23,7 @@ banc envoie par le HAL, donc par le JointSafetyGuard.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import Callable, Dict, Mapping, Optional, Tuple
 
 COTES = ("left", "right")
@@ -44,6 +45,77 @@ MARGE = 0.05
 # la seconde est supposée aussi longue. À mesurer dans Isaac Sim (étape 3).
 PHALANGE_M = 0.0458
 FORCE_DOIGT_ESTIMEE_N = round(1.4 / (2 * PHALANGE_M), 1)
+
+
+# Serrer un carton entre deux paumes Dex3-1 (étape 3, docs/validation_dex3.md §7).
+# Le pouce dépasse de la face de la paume d'au moins 3,7 cm, où qu'il soit
+# (maillages de l'URDF) : la paume ne touche une face à plat que si le pouce
+# passe au-delà d'une arête de l'objet. Repère de la paume ({cote}_hand_palm_link) :
+# x le long de la main vers les doigts, z sa largeur (index en haut, majeur en
+# bas), la face de la paume à DEMI_PAUME_M de son plan médian (côté -y à gauche,
+# +y à droite), longue de PAUME_X_M et large de 2 × PAUME_Z_M (boîte englobante
+# du maillage de la paume, unitree_ros).
+DEMI_PAUME_M = 0.0203
+PAUME_X_M, PAUME_Z_M = 0.0867, 0.0439
+
+
+@dataclass(frozen=True)
+class PriseDex3:
+    """Une façon de serrer un carton entre les paumes.
+    `contact_m` : (x, z) du centre de la paume en contact, repère de la paume
+    (ChaineBras.bout_m, bout_z_m) ; `pouce` : pouce 0, 1 et 2 de la main gauche
+    (la droite en miroir, miroir()) ; `face_avant_m` : où la face du carton côté
+    robot passe le long de la paume (A : le pouce derrière elle ; None : la
+    paume centrée sur le carton en profondeur) ; `degagement_m` : de combien
+    l'axe de la paume passe au-dessus du dessus du carton (A' : le pouce
+    au-dessus ; None : la paume plus bas, sur le flanc)."""
+    nom: str
+    contact_m: Tuple[float, float]
+    pouce: Tuple[float, float, float]
+    face_avant_m: Optional[float]
+    degagement_m: Optional[float]
+    texte: str
+
+
+# A : le pouce tourné vers l'intérieur derrière l'arête côté robot ; tout le
+# pouce, base comprise, s'arrête à 3,56 cm le long de la paume (maillages) :
+# la face avant à 4,6 cm, 1 cm de jeu, et 4,1 cm de paume au contact.
+# A' : le pouce replié vers le haut (3,7 cm de saillie) ; son point le plus bas,
+# 1,49 cm sous l'axe de la paume : l'axe 2,5 cm au-dessus du carton, le pouce à
+# 1 cm au-dessus de lui, et une bande de paume de 1,9 cm de haut au contact.
+PRISES = {
+    "A": PriseDex3("A", (round((0.046 + PAUME_X_M) / 2, 4), 0.0), (0.0, -0.30, 0.09), 0.046,
+                   None, "paume à plat sur le flanc, pouce derrière l'arête côté robot"),
+    "A'": PriseDex3("A'", (round(PAUME_X_M / 2, 4), round(-(PAUME_Z_M + 0.025) / 2, 4)),
+                    (-0.94, 0.90, 0.80), None, 0.025,
+                    "paume à plat sur le haut du flanc, pouce au-dessus de l'arête du haut"),
+}
+
+
+def miroir(cote: str, angles_gauche: Mapping[str, float]) -> Dict[str, float]:
+    """Les angles `angles_gauche` ({doigt : angle}, DOIGTS) pour la main `cote` :
+    la main droite est le miroir de la gauche (plan sagittal) ; le pouce 0
+    tourne autour de y, perpendiculaire à ce plan, et garde son angle, les
+    flexions (axe z) changent de signe (limites de l'URDF, en miroir)."""
+    signe = 1.0 if cote == "left" else -1.0
+    return {f"{cote}_hand_{d}_joint": (a if AXES[d] == "y" else signe * a)
+            for d, a in angles_gauche.items()}
+
+
+def pose_prise(prise: PriseDex3, limites: Mapping[str, Tuple[float, float]]) -> Dict[str, float]:
+    """Les 14 doigts pour serrer selon `prise` : le pouce à sa pose, index et
+    majeur à la pose ouverte (pose(limites, 0) : tendus, à MARGE de leur butée,
+    leur bout alors au ras de la face de la paume) ; chaque angle ramené dans
+    ses limites à MARGE près."""
+    angles = pose(limites, 0.0)
+    for cote in COTES:
+        angles.update(miroir(cote, dict(zip(("thumb_0", "thumb_1", "thumb_2"), prise.pouce))))
+    sortie = {}
+    for j, v in angles.items():
+        bas, haut = limites[j]
+        m = MARGE * (haut - bas)
+        sortie[j] = min(haut - m, max(bas + m, v))
+    return sortie
 
 
 def articulations(cote: str = "") -> Tuple[str, ...]:
