@@ -47,6 +47,14 @@
 #                                        torsion_w8_AAAAMMJJ_HHMM.log et .csv,
 #                                        torsion_w8.json (lu par W7 : à lancer
 #                                        AVANT --mains dex3 --prise)
+#   --contact                            W8, jeu « orientation » : la main
+#                                        caoutchouc posée à plat, comme au T1
+#                                        (inclinée de 12°), redressée, puis
+#                                        inclinée de 3 et 6° ; la paume Dex3-1
+#                                        à plat et inclinée de 3° ; même
+#                                        serrage et même essai de couple
+#                                        (docs/validation_dex3.md, §9) ;
+#                                        contact_w8_AAAAMMJJ_HHMM.log et .csv
 #
 # Résultats dans ~/videos : posture_AAAAMMJJ_HHMM.log (journal, verdict
 # « BANC DE POSTURE : PASSÉ » ou « ÉCHOUÉ » et ses raisons),
@@ -56,7 +64,7 @@
 set -euo pipefail
 CONTENEUR="isim-isaac-sim-1"
 V=/isaac-sim/videos
-MAINS="paumes"; RECUPERER=""; PRISE=""; FROTTEMENT=""; TORSION=""
+MAINS="paumes"; RECUPERER=""; PRISE=""; FROTTEMENT=""; TORSION=""; JEU=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --mains) MAINS="${2:-}"; if [ $# -ge 2 ]; then shift 2; else shift; fi ;;
@@ -64,12 +72,13 @@ while [ $# -gt 0 ]; do
     --prise) PRISE=1; shift ;;
     --frottement-mains) FROTTEMENT="${2:-}"; if [ $# -ge 2 ]; then shift 2; else shift; fi ;;
     --torsion) TORSION=1; shift ;;
-    *) echo "Option inconnue : $1 (--mains paumes|dex3, --prise, --frottement-mains, --torsion, --recuperer)"
+    --contact) TORSION=1; JEU=orientation; shift ;;
+    *) echo "Option inconnue : $1 (--mains paumes|dex3, --prise, --frottement-mains, --torsion, --contact, --recuperer)"
        exit 1 ;;
   esac
 done
 if [ -n "$TORSION" ] && { [ -n "$PRISE" ] || [ "$MAINS" != "paumes" ] || [ -n "$FROTTEMENT" ]; }; then
-  echo "--torsion se lance seul (banc sans robot), puis : --mains dex3 --prise"
+  echo "--torsion se lance seul (banc sans robot), puis : --mains dex3 --prise ; --contact de même"
   exit 1
 fi
 if [ -n "$PRISE" ] && [ "$MAINS" != "dex3" ]; then
@@ -81,7 +90,10 @@ if [ -n "$FROTTEMENT" ] && { [ -z "$PRISE" ] || ! [[ "$FROTTEMENT" =~ ^[0-9]+([.
   exit 1
 fi
 case "$MAINS" in
-  paumes) if [ -n "$TORSION" ]; then
+  paumes) if [ -n "$JEU" ]; then
+            TEST=test_isaac_w8_torsion.py; NOM=contact_w8
+            LOG=contact_w8.log; FINI=contact_w8.fini; CSV=contact_w8.csv; MP4=contact_w8.mp4
+          elif [ -n "$TORSION" ]; then
             TEST=test_isaac_w8_torsion.py; NOM=torsion_w8
             LOG=torsion_w8.log; FINI=torsion_w8.fini; CSV=torsion_w8.csv; MP4=torsion_w8.mp4
           else
@@ -118,7 +130,7 @@ if [ -z "$RECUPERER" ]; then
   bash "$HOME/AXIS-OS/deploy/machine_gpu/copier_code.sh"
   sudo docker exec "$CONTENEUR" rm -f "$V/$LOG" "$V/$FINI" "$V/$CSV"
   # Détaché (docker exec -d) : une connexion SSH coupée n'arrête pas le banc.
-  sudo docker exec -d -e AXIS_W7_FROTTEMENT_MAINS="$FROTTEMENT" "$CONTENEUR" \
+  sudo docker exec -d -e AXIS_W7_FROTTEMENT_MAINS="$FROTTEMENT" -e AXIS_W8_JEU="$JEU" "$CONTENEUR" \
     bash -c "mkdir -p $V && /isaac-sim/python.sh -u \
     /isaac-sim/axis_os/$TEST > $V/$LOG 2>&1; touch $V/$FINI"
   echo "Banc lancé en arrière-plan (il continue même si tu te déconnectes)."
@@ -139,12 +151,13 @@ if sudo docker exec "$CONTENEUR" test -f "$V/$FINI"; then
     && echo "Relevé : $HOME/videos/${NOM}_$H.csv"
   sudo docker cp "$CONTENEUR:$V/$MP4" "$HOME/videos/" 2>/dev/null \
     && echo "Vidéo : $HOME/videos/$MP4"
-  if [ -n "$TORSION" ]; then
+  if [ -n "$TORSION" ] && [ -z "$JEU" ]; then
     sudo docker cp "$CONTENEUR:$V/torsion_w8.json" "$HOME/videos/${NOM}_$H.json" 2>/dev/null \
       && echo "Résultat (lu par W7) : $HOME/videos/${NOM}_$H.json"
   fi
   echo "--- bilan ---"
   sed -n '/RÉSULTATS /,/Résultats :/p' "$HOME/videos/${NOM}_$H.log" 2>/dev/null
 else
-  echo "Le banc tourne encore. Reprendre : bash ~/AXIS-OS/deploy/machine_gpu/lancer_posture.sh --mains $MAINS ${PRISE:+--prise }${TORSION:+--torsion }--recuperer"
+  if [ -n "$JEU" ]; then REPRISE="--contact "; else REPRISE="${TORSION:+--torsion }"; fi
+  echo "Le banc tourne encore. Reprendre : bash ~/AXIS-OS/deploy/machine_gpu/lancer_posture.sh --mains $MAINS ${PRISE:+--prise }$REPRISE--recuperer"
 fi

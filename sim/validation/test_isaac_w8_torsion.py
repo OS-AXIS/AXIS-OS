@@ -29,6 +29,14 @@ glissement à 1° de rotation, dans les deux sens). D'abord, le contrôle de
 l'outil de couple : un carton libre, 0,005 N·m pendant 0,5 s, doit tourner de
 ½ C t² / I à 15 % près.
 
+Jeu « orientation » (AXIS_W8_JEU=orientation, lancer_posture.sh --contact ;
+docs/validation_dex3.md §9.4) : les mêmes montages et le même essai, mais la
+main caoutchouc posée à plat, comme au T1 (inclinée de 12,3°, banc_torsion.
+MAIN_T1), redressée comme l'OS la pose désormais, puis inclinée de 3 et 6° ;
+la paume Dex3-1 à plat et inclinée de 3°. Le critère : celui de l'essai de
+4 m (2 × 0,13 N·m) ; « L'ORIENTATION EXPLIQUE » si à plat et redressée le
+passent et pas comme au T1. Résultats : contact_w8.csv et le journal.
+
 Résultats dans /isaac-sim/videos : torsion_w8.csv (chaque montage toutes les
 0,1 s : couple, rotation, forces normales, points de contact et leur
 étendue), torsion_w8.json (le facteur de PhysX et la règle de combinaison,
@@ -40,6 +48,7 @@ CONFIRMÉE » ou « INFIRMÉE », « BANC DE TORSION : MESURÉ » ou « NON MESU
 """
 import csv
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -58,6 +67,9 @@ REPOS_S = 1.0                    # serrage atteint, avant tout couple
 DUREE_MAX_S = 2.0 * T.COUPLE_MAX_NM / T.RAMPE_NM_S + 15.0
 FICHIERS = {"paume Dex3": ("left_hand_palm_link.STL", "right_hand_palm_link.STL"),
             "main caoutchouc": ("left_rubber_hand.STL", "right_rubber_hand.STL")}
+# Le jeu de montages : « torsion » (défaut, le premier W8) ou « orientation ».
+ORIENTATION = os.environ.get("AXIS_W8_JEU", "torsion") == "orientation"
+FICHIER_CSV = "contact_w8.csv" if ORIENTATION else "torsion_w8.csv"
 FAIL = 0
 
 
@@ -114,14 +126,20 @@ def main():
         attr.Set(Gf.Vec3f(0.0, 0.0, 0.0))
         return attr
 
-    def maillage(chemin, fichier, cible, normale):
+    def maillage(chemin, fichier, cible, normale, rotation=None):
         """Une forme de contact tirée d'un maillage : corps rigide (Xform) et
-        sa collision, enveloppe convexe ; posée pour que son point le plus
-        avancé le long de `normale` soit en `cible`. Rend la position du corps."""
+        sa collision, enveloppe convexe ; le corps tourné de `rotation` (3 × 3,
+        repère du carton ; None : à plat), le maillage inchangé (la même
+        enveloppe qu'à plat, comme sur le robot) ; posée pour que son point
+        le plus avancé le long de `normale` soit en `cible`. Rend la position
+        du corps."""
         sommets, triangles = T.lire_stl(MAILLAGES / fichier)
-        pos = np.asarray(cible, dtype=float) - T.sommet_contact(sommets, normale)
+        r = np.eye(3) if rotation is None else np.asarray(rotation, dtype=float)
+        pos = np.asarray(cible, dtype=float) - T.sommet_contact(sommets @ r.T, normale)
         xf = UsdGeom.Xform.Define(stage, chemin)
         xf.AddTranslateOp().Set(Gf.Vec3d(*(float(v) for v in pos)))
+        if rotation is not None:
+            xf.AddOrientOp().Set(Gf.Quatf(*(float(v) for v in T.quaternion_wxyz(r))))
         UsdPhysics.RigidBodyAPI.Apply(xf.GetPrim())
         UsdPhysics.MassAPI.Apply(xf.GetPrim()).CreateMassAttr().Set(0.2)
         m = UsdGeom.Mesh.Define(stage, chemin + "/forme")
@@ -135,19 +153,23 @@ def main():
             UsdShade.Tokens.weakerThanDescendants, "physics")
         return pos
 
-    def glissiere(chemin, corps, pos):
-        """Le corps ne fait que glisser le long de y (largeur du carton)."""
+    def glissiere(chemin, corps, pos, rotation=None):
+        """Le corps ne fait que glisser le long de y (largeur du carton) ;
+        tourné de `rotation`, il le reste (le repère de la glissière, côté
+        corps, en est l'inverse)."""
         j = UsdPhysics.PrismaticJoint.Define(stage, chemin)
         j.CreateAxisAttr("Y")
         j.CreateBody1Rel().SetTargets([Sdf.Path(corps)])
         j.CreateLocalPos0Attr(Gf.Vec3f(*map(float, pos)))
         j.CreateLocalRot0Attr(Gf.Quatf(1.0, 0.0, 0.0, 0.0))
         j.CreateLocalPos1Attr(Gf.Vec3f(0.0, 0.0, 0.0))
-        j.CreateLocalRot1Attr(Gf.Quatf(1.0, 0.0, 0.0, 0.0))
+        q1 = (1.0, 0.0, 0.0, 0.0) if rotation is None else T.quaternion_wxyz(np.asarray(rotation).T)
+        j.CreateLocalRot1Attr(Gf.Quatf(*(float(v) for v in q1)))
 
     # ---- les montages, posés avant world.reset() ----------------------------
     montages = []
-    for i, cas in enumerate(T.cas_banc()):
+    rots = {}                        # chemin d'une forme tournée : sa rotation
+    for i, cas in enumerate(T.cas_orientation() if ORIENTATION else T.cas_banc()):
         x0 = ESPACE_M * i
         racine = f"/World/m{i}"
         carton = world.scene.add(DynamicCuboid(
@@ -174,10 +196,14 @@ def main():
                         mass=0.2, color=np.array([0.6, 0.6, 0.65]), physics_material=mat_main))
                 else:
                     fichier = FICHIERS[cas["forme"]][0 if cote == "left" else 1]
-                    pos = maillage(chemin, fichier, (x0, face_y, HAUT_M), (0.0, -signe, 0.0))
+                    rot = cas.get("rotation")
+                    if rot is not None and cote == "right":
+                        rot = T.MIROIR @ rot @ T.MIROIR
+                    pos = maillage(chemin, fichier, (x0, face_y, HAUT_M), (0.0, -signe, 0.0), rot)
+                    rots[chemin] = rot
                 corps_libre(chemin, amortissement=2.0)
                 force_api(chemin, (0.0, -signe * T.SERRAGE_N, 0.0))
-                glissiere(f"{racine}/glissiere_{cote}", chemin, pos)
+                glissiere(f"{racine}/glissiere_{cote}", chemin, pos, rots.get(chemin))
                 PhysxSchema.PhysxContactReportAPI.Apply(stage.GetPrimAtPath(chemin)) \
                     .CreateThresholdAttr().Set(0.0)
                 formes[cote] = chemin
@@ -263,7 +289,7 @@ def main():
                                "points_g": g[1], "points_d": d[1],
                                "etendue_g_m": f"{g[2]:.4f}", "etendue_d_m": f"{d[2]:.4f}"})
     SORTIE.mkdir(parents=True, exist_ok=True)
-    with open(SORTIE / "torsion_w8.csv", "w", newline="") as f:
+    with open(SORTIE / FICHIER_CSV, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(releve[0]) if releve else ["t_s"])
         w.writeheader()
         w.writerows(releve)
@@ -271,7 +297,8 @@ def main():
     # ---- lecture -------------------------------------------------------------
     inertie = B.MASSE_KG * (B.PROFONDEUR ** 2 + B.HAUTEUR ** 2) / 12.0
     outil_ok, texte_outil = T.controle_outil(outil_rot, inertie)
-    print(f"\n{'=' * 66}\n  RÉSULTATS TORSION (μ {T.MU:g}, {T.SERRAGE_N:g} N par forme)\n{'=' * 66}")
+    print(f"\n{'=' * 66}\n  RÉSULTATS {'CONTACT' if ORIENTATION else 'TORSION'} (μ {T.MU:g}, "
+          f"{T.SERRAGE_N:g} N par forme)\n{'=' * 66}")
     print(f"  {texte_outil}")
     mesures, serrages_ok = {}, True
     for k, m in enumerate(montages):
@@ -290,19 +317,30 @@ def main():
               + (f" (théorie {th:.3f})" if th is not None else "")
               + f" ; serrage {g[0]:.1f} / {d[0]:.1f} N ; points {g[1]} / {d[1]}, étendus sur "
               f"{100 * g[2]:.1f} / {100 * d[2]:.1f} cm" + ("" if serre else " : SERRAGE NON TENU"))
-    confirmee, facteur, regle, lignes = T.verdict(mesures)
-    for ligne in lignes:
-        print(f"  {ligne}")
-    T.ecrire_resultat(SORTIE / T.FICHIER_W8, confirmee, facteur, regle, mesures)
+    if ORIENTATION:
+        explique, lignes = T.verdict_orientation(mesures, B.CRITERE * B.POUSSEE_PAS_NM)
+        for ligne in lignes:
+            print(f"  {ligne}")
+    else:
+        confirmee, facteur, regle, lignes = T.verdict(mesures)
+        for ligne in lignes:
+            print(f"  {ligne}")
+        T.ecrire_resultat(SORTIE / T.FICHIER_W8, confirmee, facteur, regle, mesures)
     for r in raisons[:5]:
         print(f"  {r}")
     check("Outil de couple contrôlé (carton libre)", outil_ok)
     check(f"Serrage de {T.SERRAGE_N:g} N tenu par chaque forme (à 20 % près)", serrages_ok)
     check("Chaque montage mesuré dans les deux sens", all(v["retenu"] is not None for v in mesures.values()))
-    check("L'hypothèse jugée (sphère sans rayon, 3 mm, 10 mm)", confirmee is not None)
-    print(f"\n  BANC DE TORSION : {'MESURÉ' if FAIL == 0 else 'NON MESURÉ'}")
-    print(f"  HYPOTHÈSE : {'NON JUGÉE' if confirmee is None else ('CONFIRMÉE' if confirmee else 'INFIRMÉE')}")
-    print(f"  relevé : {SORTIE / 'torsion_w8.csv'} ; résultat pour W7 : {SORTIE / T.FICHIER_W8}")
+    if ORIENTATION:
+        check("L'orientation jugée (à plat, comme au T1, redressée)", explique is not None)
+        print(f"\n  BANC DE CONTACT : {'MESURÉ' if FAIL == 0 else 'NON MESURÉ'}")
+        print(f"  ORIENTATION : {'NON JUGÉE' if explique is None else ('EXPLIQUE' if explique else 'N EXPLIQUE PAS TOUT')}")
+        print(f"  relevé : {SORTIE / FICHIER_CSV}")
+    else:
+        check("L'hypothèse jugée (sphère sans rayon, 3 mm, 10 mm)", confirmee is not None)
+        print(f"\n  BANC DE TORSION : {'MESURÉ' if FAIL == 0 else 'NON MESURÉ'}")
+        print(f"  HYPOTHÈSE : {'NON JUGÉE' if confirmee is None else ('CONFIRMÉE' if confirmee else 'INFIRMÉE')}")
+        print(f"  relevé : {SORTIE / FICHIER_CSV} ; résultat pour W7 : {SORTIE / T.FICHIER_W8}")
     print(f"\n{'=' * 66}")
     print(f"  Résultats : {'Tous les tests passés' if FAIL == 0 else str(FAIL) + ' échec(s)'}")
     print("=" * 66)
