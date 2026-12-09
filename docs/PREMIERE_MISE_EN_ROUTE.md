@@ -83,7 +83,15 @@ L'assistant demande une action impossible à distance, par exemple :
    - choisir le profil d'exécution : PRODUCTION par défaut sur un robot réel.
 5. Premier mouvement guidé, lent, avec une personne à côté et l'arrêt
    d'urgence à portée de main : se lever ou bouger les bras.
-6. **Calibration de charge, une fois par robot** (robot à bras et mains) :
+6. **Les mains du robot, déclarées au profil** (robot à bras et mains) :
+   `paumes_caoutchouc`, `dex3`, `pince` ou `aucune`, celles qui sont montées
+   (`profil_robot.enregistrer(…, "mains", {"type": …, "date": …})`). Au
+   démarrage, l'OS les vérifie contre le robot : articulations des doigts
+   présentes ou absentes, et chaque doigt qui répond à une petite consigne.
+   Rien de déclaré, ou pas les mains du robot : toute prise est refusée avec
+   la raison, le reste du robot fonctionne ; jamais devinées
+   (docs/validation_dex3.md §6). À refaire à chaque changement de mains.
+   **Calibration de charge, une fois par robot** (robot à bras et mains) :
    une masse de référence connue — un carton lesté en son milieu, sa masse
    écrite dessus : **0,5 kg** pour le G1 (l'OS accepte de 0,5 à 1,2 kg).
    Pourquoi 0,5 kg : la calibration pèse la masse au serrage de prise, sans

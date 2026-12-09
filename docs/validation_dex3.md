@@ -133,3 +133,68 @@ par le HAL, jamais directement dans Isaac Sim ; paumes par défaut).
 - Étape 3 : le frottement des doigts (aucun matériau lié aux mains Dex3-1 à
   cette étape) ; les capteurs de pression (9 par main au SDK), jamais plus
   parfaits que les vrais.
+
+## 6. Étape 2 : le profil déclare les mains, l'OS les vérifie, la prise dépend de l'effecteur
+
+- **Le profil du robot** (`axis_os/services/profil_robot.py`) déclare ses mains :
+  son entrée `mains` (`{"type": …, "date": …}`), écrite par `enregistrer` ;
+  `paumes_caoutchouc`, `dex3`, `pince` ou `aucune`. `mains_declarees` la relit ;
+  rien de déclaré, ou illisible : `None`, jamais deviné.
+- **Au démarrage**, l'OS vérifie la déclaration contre le robot
+  (`ManipulationService.appliquer_mains`, `effecteur.verifier`) :
+
+| déclarées | le robot | décision |
+|---|---|---|
+| rien | — | prise refusée : « le profil du robot ne déclare pas ses mains » |
+| paumes_caoutchouc | aucune articulation de doigt | paumes, la prise de toujours |
+| paumes_caoutchouc | les 14 doigts Dex3-1 | refusée : « le robot a 14 articulations de doigts Dex3-1 » |
+| dex3 | les 14 doigts, qui répondent | Dex3-1 |
+| dex3 | doigts absents, en partie ou tous | refusée : combien manquent, et lesquels |
+| dex3 | un doigt qui ne répond pas | refusée : le doigt nommé |
+| pince | — | refusée : aucune pince connue sur le G1 |
+| aucune | aucune articulation de doigt | aucune prise |
+
+  Réponse des doigts (`dex3.essai_reponse`) : chacun commandé de 0,02 rad vers
+  le milieu de sa course, par le HAL donc par le garde-fou (0,035 rad
+  permis), doit avoir bougé d'au moins 0,005 rad en 0,5 s ; puis il revient.
+  Le pas part de sa consigne en cours, pas de sa mesure : dans le pont Isaac
+  Sim, le garde-fou compare chaque consigne à la précédente acceptée, et des
+  doigts en retard de 0,03 rad auraient fait refuser 20 consignes.
+  Refus : toute prise refusée avec la raison (`refus_mains`) ; le reste du
+  robot fonctionne (il marche, se tourne, voit).
+- **L'interface d'effecteur** (`axis_os/services/manipulation/effecteur.py`) :
+  ce que chaque main sait faire.
+
+| | serrer entre paumes | envelopper | pincer | toucher | force max par doigt |
+|---|---|---|---|---|---|
+| paumes caoutchouc | oui | non | non | non | — |
+| Dex3-1 | oui | oui | oui | oui (9 capteurs de pression par main, pas encore lus) | 15,3 N, estimée |
+| pince | non | non | oui | non | — |
+| aucune | non | non | non | non | — |
+
+  Force des doigts Dex3-1 estimée : 1,4 N·m (URDF) sur deux phalanges de
+  4,58 cm (l'URDF ne donne que la première ; la seconde est supposée aussi
+  longue). À mesurer dans Isaac Sim à l'étape 3.
+- **La prise selon l'effecteur** : `ManipulationService.prendre()` (et donc
+  `pick()` du SDK, et l'app de tri) garde la prise entre les paumes pour les
+  paumes caoutchouc, sans aucun changement ; mains Dex3-1 : refusée tant que
+  leur prise (étape 3) n'est pas écrite ; aucune : refusée.
+  `ManipulationService.prise_impossible` dit pourquoi ; `pick()` le lit avant
+  toute planification et rend `CAPABILITY_MISSING`, jamais un `OUT_OF_REACH`
+  qui ferait se rapprocher l'app pour rien. Les apps ne changent pas.
+- **JointSafetyGuard** : les limites des doigts sont celles de l'URDF du
+  constructeur depuis l'étape 1 (§2 : course, vitesse, couple, et l'écart
+  consigne-position) ; vérifiées par `test/test_banc_dex3.py` (§3). L'écart
+  consigne-position (0,035 rad) n'est pas relâché ici : il borne la force à
+  0,05 N·m avec le kp du SDK. Pour serrer à l'étape 3, la piste est un couple
+  ajouté à la consigne (borné par le garde-fou à 1,4 N·m), pas un écart
+  plus grand.
+- **Les bancs** déclarent les mains qu'ils posent (`banc_prise.mains_du_banc` :
+  le même robot du banc, une graine, change de mains d'un banc à l'autre ; le
+  journal le dit) : T1 et W5, les paumes caoutchouc ; W6, les Dex3-1, vérifiées
+  avec la réponse des doigts, dans son verdict.
+
+Vérifié par `test/test_effecteur.py` : le profil, chaque ligne du premier
+tableau, l'essai de réponse sur le HAL (un doigt figé est nommé), la prise
+refusée et le robot qui marche toujours, les paumes qui prennent comme avant,
+le code du SDK, les bancs. Aucun test existant modifié ; tous verts.
