@@ -99,6 +99,7 @@ from axis_os.store.sdk.manifest import Capability
 from . import effecteur
 from .prise import (
     CalibrationCouples, MesuresBras, ReglagesPrise, cibles_mains, distance_ideale,
+    force_au_contact,
     ecart_ligne_cg, efforts_valides, gain_coude, garde_plateau, hauteur_prise, main_retenue,
     poids_pese,
     positions_valides, resoudre, serrage_basculement, signal_contact, tolerances_cg,
@@ -1280,20 +1281,11 @@ class ManipulationService(IService):
                   if j in tau and (not depuis_fermeture or j in self._tau0)]
         if not joints:
             return None
-        chaine = self._chaine(cote)
         # Au point de contact (ReglagesPrise.contact_main_m), pas au repère
         # de la main : 35 % de trop sinon (essai GPU du 5 novembre 2026).
-        jac = chaine.jacobienne(angles, joints)
-        grav = chaine.couples_gravite(angles, joints, g)
-        # Couples corrigés de leur biais, puis de leur gain (calibration de
-        # charge ; 1 sans elle).
-        b, k = self.biais_couples, self.gains_couples
-        d = np.array([(tau[j] - b.get(j, 0.0)) / k.get(j, 1.0) for j in joints]) - grav
-        if depuis_fermeture:
-            d -= np.array([(self._tau0[j] - b.get(j, 0.0)) / k.get(j, 1.0) - self._g0.get(j, 0.0)
-                           for j in joints])
-        lam = self.r.amorti_force_m
-        return np.linalg.solve(jac @ jac.T + lam * lam * np.eye(3), jac @ d)
+        return force_au_contact(self._chaine(cote), angles, tau, joints, g, self.biais_couples,
+                                self.gains_couples, self.r.amorti_force_m,
+                                *((self._tau0, self._g0) if depuis_fermeture else (None, None)))
 
     def _ecart_cg(self, contacts, centre) -> str:
         """Où passe la ligne qui joint les points de contact `contacts`

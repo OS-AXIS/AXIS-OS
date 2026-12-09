@@ -34,6 +34,8 @@ class Effecteur:
 
 PAUMES_CAOUTCHOUC = Effecteur("paumes_caoutchouc", serrer_entre_paumes=True, envelopper=False,
                               pincer=False, toucher=False)
+# Dex3-1 : serrer entre paumes, le pouce au-delà d'une arête de l'objet (il dépasse
+# de la paume d'au moins 3,7 cm ; prises A et A', docs/validation_dex3.md §7).
 DEX3 = Effecteur("dex3", serrer_entre_paumes=True, envelopper=True, pincer=True, toucher=True,
                  force_max_doigt_n=dex3.FORCE_DOIGT_ESTIMEE_N, articulations=dex3.articulations())
 PINCE = Effecteur("pince", serrer_entre_paumes=False, envelopper=False, pincer=True, toucher=False)

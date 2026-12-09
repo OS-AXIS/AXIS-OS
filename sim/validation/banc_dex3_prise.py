@@ -1,0 +1,283 @@
+"""
+Banc statique de la prise Dex3-1 (test_isaac_w7_dex3_prise.py) : ce qui se
+calcule sans Isaac Sim, vérifié par la CI (test/test_banc_dex3_prise.py) — où
+vont les mains (prises A et A', dex3.PRISES), la cinématique inverse qui les y
+met, les serrages essayés, l'essai de couple et sa lecture, le contrôle de
+l'outil de couple, le choix entre A et A' (docs/validation_dex3.md, §7).
+
+La condition de l'essai de 4 m : la prise retient, au-delà du couple de son
+poids, au moins CRITERE fois la poussée d'un pas mesurée à 0,15 m/s
+(POUSSEE_PAS_NM, docs/validation_port_carton.md §27.2), dans les deux sens, au
+serrage que l'OS commande au port. Si A et A' passent, la plus grande marge.
+"""
+from __future__ import annotations
+
+import math
+from typing import Dict, List, Mapping, Optional, Tuple
+
+import numpy as np
+
+from axis_os.hal.drivers.unitree_g1.dex3 import DEMI_PAUME_M, PriseDex3
+from axis_os.services.manipulation.prise import ReglagesPrise
+
+# Le carton de l'essai de 4 m (§27.2) : celui de T1, 0,5 kg. Son centre devant
+# le bassin, à portée des deux prises (étude, §7 : marges aux butées ≥ 0,4 rad).
+PROFONDEUR, LARGEUR, HAUTEUR = 0.20, 0.24, 0.20
+MASSE_KG = 0.5
+X_CARTON = 0.40
+# Pose de garde du banc : bras écartés (roulis 0,8 rad), mains loin du carton
+# posé ; les autres articulations des bras à 0.
+GARDE = {"left_shoulder_pitch_joint": -0.30, "right_shoulder_pitch_joint": -0.30,
+         "left_shoulder_roll_joint": 0.80, "right_shoulder_roll_joint": -0.80}
+# Poussée d'un pas sur ce carton tenu en pendule, m × a × d à 0,15 m/s (§27.2).
+POUSSEE_PAS_NM = 0.13
+CRITERE = 2.0
+# Serrage vrai par main essayé en plus de ceux de l'OS, pour comparer.
+SERRAGE_VRAI_N = 12.0
+# Prise A : le centre de la paume en contact, au-dessus du centre de gravité
+# (la paume entière sur le flanc : de 0,6 à 9,4 cm au-dessus de lui).
+HAUT_A_M = 0.05
+# Essai de couple : rampe, plafond, glissement (rotation du carton par rapport
+# aux mains) ; levage avant l'essai.
+RAMPE_NM_S = 0.10
+COUPLE_MAX_NM = 1.5
+GLISSEMENT_DEG = 1.0
+RETOUR_S, REPOS_S = 1.0, 1.0
+LEVAGE_M = 0.05
+# Outil de couple, contrôlé avant toute mesure : le carton posé sur son plateau,
+# un couple croissant autour du même axe doit le faire basculer sur son arête à
+# m g p / 2 (0,49 N·m), à OUTIL_TOLERANCE près ; sinon, aucune mesure n'est dite.
+OUTIL_TOLERANCE = 0.20
+OUTIL_BASCULE_DEG = 2.0
+# Frottement des mains Dex3-1 au banc (aucune donnée du constructeur) : celui
+# que l'OS suppose (ReglagesPrise.frottement_serrage), combiné au plus petit
+# avec celui du carton. Option : 1,2, celui des paumes caoutchouc des bancs.
+FROTTEMENT_MAINS = 0.8
+
+COLONNES = ["t_s", "prise", "niveau", "phase", "couple_nm", "rotation_rel_deg", "rotation_carton_deg",
+            "force_vraie_g_n", "force_vraie_d_n", "force_lue_g_n", "force_lue_d_n",
+            "paume_g_n", "doigts_g_n", "pouce_g_n", "paume_d_n", "doigts_d_n", "pouce_d_n",
+            "enfoncement_g_m", "enfoncement_d_m", "reserve_plafonds_nm", "carton_z_m",
+            "refus_garde_fou"]
+
+
+def niveaux_serrage(r: ReglagesPrise, masse_kg: float = MASSE_KG) -> List[Tuple[str, str, float]]:
+    """Les serrages essayés, (nom, grandeur, newtons par main) : « lu » se
+    mesure comme l'OS lit le serrage (prise.force_au_contact), « vrai » au
+    contact (Isaac Sim). Le plancher : le serrage que l'OS vise d'après le
+    poids (facteur securite_serrage, μ frottement_serrage, plus
+    marge_serrage_n), le moins qu'il commande ; le port : au plus
+    serrage_bascule_max_n, ce que l'OS commande au port d'un carton tenu en
+    pendule (le serrage contre le basculement de ce carton le dépasse), sauf
+    si les plafonds des bras l'arrêtent avant (marge_plafonds_bascule_nm) ; et
+    SERRAGE_VRAI_N vrais, pour comparer."""
+    poids = 9.81 * masse_kg
+    plancher = r.securite_serrage * poids / (2.0 * r.frottement_serrage) + r.marge_serrage_n
+    return [("plancher", "lu", round(plancher, 2)),
+            ("port", "lu", r.serrage_bascule_max_n),
+            ("12 N vrais", "vrai", SERRAGE_VRAI_N)]
+
+
+def cibles_contact(prise: PriseDex3, centre: np.ndarray, axes: np.ndarray,
+                   dims: Tuple[float, float, float] = (PROFONDEUR, LARGEUR, HAUTEUR),
+                   ecart_m: float = 0.0) -> Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """Où va chaque main (repère du bassin) : {cote : (point de contact,
+    normale de la paume vers le carton, direction des doigts)}. `centre` : le
+    centre du carton ; `axes` : ses axes en colonnes (x sa profondeur, loin du
+    robot ; y sa largeur, vers la gauche ; z en haut) ; `ecart_m` : la face de
+    la paume à cette distance du flanc (négatif : enfoncée, le serrage).
+    A : le centre de la paume en contact HAUT_A_M au-dessus du centre de
+    gravité, la face avant du carton à prise.face_avant_m le long de la paume
+    (le pouce derrière elle). A' : la paume centrée sur le carton en
+    profondeur, son axe prise.degagement_m au-dessus du dessus (le pouce
+    au-dessus)."""
+    p, l, h = dims
+    ex, ey, ez = (np.asarray(axes, dtype=float)[:, k] for k in range(3))
+    cx, cz = prise.contact_m
+    if prise.face_avant_m is not None:
+        avance, haut = -p / 2.0 + (cx - prise.face_avant_m), HAUT_A_M
+    else:
+        avance, haut = 0.0, h / 2.0 + prise.degagement_m + cz
+    sortie = {}
+    for cote, signe in (("left", 1.0), ("right", -1.0)):
+        cote_y = signe * (l / 2.0 + DEMI_PAUME_M + ecart_m)
+        point = np.asarray(centre, dtype=float) + avance * ex + cote_y * ey + haut * ez
+        sortie[cote] = (point, -signe * ey, ex)
+    return sortie
+
+
+def normale_paume(cote: str, rotation: np.ndarray) -> np.ndarray:
+    """La normale de la face de la paume (vers ce qu'elle serre), d'après
+    l'orientation du repère de la paume : -y à gauche, +y à droite."""
+    return (-1.0 if cote == "left" else 1.0) * np.asarray(rotation)[:, 1]
+
+
+def bras(cote: str) -> Tuple[str, ...]:
+    """Les sept articulations d'un bras, de l'épaule au poignet."""
+    return tuple(f"{cote}_{a}_joint" for a in ("shoulder_pitch", "shoulder_roll", "shoulder_yaw",
+                                                "elbow", "wrist_roll", "wrist_pitch", "wrist_yaw"))
+
+
+def ik_main(chaine, cote: str, point: np.ndarray, normale: np.ndarray, avant: np.ndarray,
+            depart: Mapping[str, float], marge_rad: float = 0.05, poids_axes: float = 0.15,
+            tol_m: float = 0.002, tol_axes: float = 0.05, iterations: int = 300
+            ) -> Tuple[Optional[Dict[str, float]], float]:
+    """Les sept angles d'un bras qui mettent le point de contact de `chaine`
+    en `point`, la normale de la paume le long de `normale` et les doigts le
+    long de `avant` (repère du bassin) ; moindres carrés amortis, à
+    `marge_rad` des butées de l'URDF, en partant de `depart` (les autres
+    articulations y restent). Rend (angles, erreur de position en m) ; angles
+    None si la main n'y arrive pas à `tol_m` et `tol_axes` près."""
+    noms = bras(cote)
+    q = {j: float(v) for j, v in depart.items()}
+    for j in noms:
+        q.setdefault(j, 0.0)
+    cible = np.concatenate([point, poids_axes * np.asarray(normale, dtype=float),
+                            poids_axes * np.asarray(avant, dtype=float)])
+
+    def f(qq):
+        pos, rot = chaine.pose(qq)
+        return np.concatenate([pos, poids_axes * normale_paume(cote, rot), poids_axes * rot[:, 0]])
+
+    for _ in range(iterations):
+        y = f(q)
+        e = cible - y
+        if np.linalg.norm(e[:3]) < tol_m and np.linalg.norm(e[3:]) < poids_axes * tol_axes:
+            return {j: q[j] for j in noms}, float(np.linalg.norm(e[:3]))
+        jac = np.zeros((9, len(noms)))
+        for i, j in enumerate(noms):
+            q2 = dict(q)
+            q2[j] += 1e-5
+            jac[:, i] = (f(q2) - y) / 1e-5
+        dq = jac.T @ np.linalg.solve(jac @ jac.T + 1e-4 * np.eye(9), e)
+        for i, j in enumerate(noms):
+            bas, haut = chaine.bornes[j]
+            q[j] = min(haut - marge_rad, max(bas + marge_rad, q[j] + float(np.clip(dq[i], -0.2, 0.2))))
+    return None, float(np.linalg.norm((cible - f(q))[:3]))
+
+
+def angle_autour(avant: np.ndarray, apres: np.ndarray, axe: np.ndarray) -> float:
+    """Rotation (rad) de l'orientation `avant` à `apres` (3 × 3, repère
+    monde) autour de `axe` (unitaire) : le vecteur rotation de apres · avantᵀ
+    projeté sur l'axe."""
+    m = np.asarray(apres) @ np.asarray(avant).T
+    a = math.acos(max(-1.0, min(1.0, (float(np.trace(m)) - 1.0) / 2.0)))
+    v = np.array([m[2, 1] - m[1, 2], m[0, 2] - m[2, 0], m[1, 0] - m[0, 1]])
+    v = v / 2.0 if a < 1e-6 else v * (a / (2.0 * math.sin(a)))
+    return float(v @ np.asarray(axe, dtype=float))
+
+
+class EssaiCouple:
+    """Le couple appliqué au carton tenu, autour de la ligne des mains : de 0,
+    croissant de `rampe_nm_s` jusqu'au glissement (le carton a tourné de
+    `seuil_deg` par rapport aux mains depuis le début de la rampe) ou jusqu'à
+    `couple_max` ; puis ramené à 0 en `retour_s`, laissé `repos_s`, et de même
+    dans l'autre sens. pas(t, rotation) rend le couple à appliquer (signé) ;
+    `glissements` : {+1, -1 : couple au glissement, None s'il a tenu jusqu'à
+    couple_max} ; `rotations` : rotation relative à la fin de chaque sens."""
+
+    def __init__(self, rampe_nm_s: float = RAMPE_NM_S, couple_max: float = COUPLE_MAX_NM,
+                 seuil_deg: float = GLISSEMENT_DEG, retour_s: float = RETOUR_S,
+                 repos_s: float = REPOS_S):
+        self.rampe, self.couple_max = rampe_nm_s, couple_max
+        self.seuil = math.radians(seuil_deg)
+        self.retour_s, self.repos_s = retour_s, repos_s
+        self.sens, self.phase = 1, "repos"
+        self.couple, self._t, self._t_phase, self._ref = 0.0, None, None, None
+        self._depart_retour = 0.0
+        self.glissements: Dict[int, Optional[float]] = {}
+        self.rotations: Dict[int, float] = {}
+
+    @property
+    def fini(self) -> bool:
+        return self.phase == "fini"
+
+    def pas(self, t: float, rotation_rel: float) -> float:
+        dt = 0.0 if self._t is None else max(0.0, t - self._t)
+        self._t = t
+        if self._t_phase is None:
+            self._t_phase = t
+        if self.phase == "repos":
+            if t - self._t_phase >= self.repos_s:
+                self.phase, self._t_phase, self._ref = "monte", t, rotation_rel
+            return 0.0
+        if self.phase == "monte":
+            if abs(rotation_rel - self._ref) > self.seuil:
+                self.glissements[self.sens] = self.couple
+                self._vers_retour(t, rotation_rel)
+            elif self.couple >= self.couple_max:
+                self.glissements[self.sens] = None
+                self._vers_retour(t, rotation_rel)
+            else:
+                self.couple = min(self.couple_max, self.couple + self.rampe * dt)
+            return self.sens * self.couple
+        if self.phase == "retour":
+            part = min(1.0, (t - self._t_phase) / max(1e-9, self.retour_s))
+            self.couple = self._depart_retour * (1.0 - part)
+            if part >= 1.0:
+                if self.sens == 1:
+                    self.sens, self.phase, self._t_phase = -1, "repos", t
+                else:
+                    self.phase = "fini"
+            return self.sens * self.couple if self.phase == "retour" else 0.0
+        return 0.0
+
+    def _vers_retour(self, t: float, rotation_rel: float) -> None:
+        self.rotations[self.sens] = rotation_rel - self._ref
+        self.phase, self._t_phase, self._depart_retour = "retour", t, self.couple
+
+
+def retenu(glissements: Mapping[int, Optional[float]],
+           couple_max: float = COUPLE_MAX_NM) -> Optional[float]:
+    """Le couple retenu au-delà du poids : le plus petit des deux sens (le
+    poids agit tout au long, l'un des sens l'ajoute) ; couple_max pour un sens
+    tenu jusque-là (le retenu en est un minimum) ; None sans les deux sens."""
+    if 1 not in glissements or -1 not in glissements:
+        return None
+    return min(couple_max if v is None else v for v in (glissements[1], glissements[-1]))
+
+
+def controle_outil(couple_bascule: Optional[float], masse_kg: float = MASSE_KG,
+                   profondeur_m: float = PROFONDEUR) -> Tuple[bool, str]:
+    """L'outil de couple, contrôlé par le basculement du carton posé : il doit
+    basculer sur son arête à m g p / 2, à OUTIL_TOLERANCE près."""
+    attendu = 9.81 * masse_kg * profondeur_m / 2.0
+    if couple_bascule is None:
+        return False, (f"outil de couple : le carton posé n'a pas basculé jusqu'à "
+                       f"{COUPLE_MAX_NM:g} N·m (attendu {attendu:.2f}) : aucune mesure de couple "
+                       f"n'est valable")
+    ok = abs(couple_bascule - attendu) <= OUTIL_TOLERANCE * attendu
+    return ok, (f"outil de couple : le carton posé bascule à {couple_bascule:.3f} N·m pour "
+                f"{attendu:.3f} attendus (m g p / 2), {'dans' if ok else 'hors de'} ±"
+                f"{100 * OUTIL_TOLERANCE:.0f} %" + ("" if ok else " : aucune mesure de couple "
+                                                    "n'est valable"))
+
+
+def choisir(mesures: Mapping[str, Mapping[str, Optional[float]]], niveau: str = "port",
+            seuil_nm: float = CRITERE * POUSSEE_PAS_NM) -> Tuple[Optional[str], List[str]]:
+    """La prise de l'essai de 4 m : `mesures[prise][niveau]`, le couple retenu
+    au-delà du poids (retenu ; None : pas mesuré). Passe la prise qui retient
+    au moins `seuil_nm` au serrage `niveau` (celui que l'OS commande au port) ;
+    si les deux passent, celle de la plus grande marge ; sinon aucune (rapport
+    chiffré avant B). Rend (prise ou None, lignes du bilan)."""
+    lignes, passent = [], []
+    for nom, par_niveau in mesures.items():
+        v = par_niveau.get(niveau)
+        if v is None:
+            lignes.append(f"prise {nom} : pas mesurée au serrage « {niveau} »")
+            continue
+        ok = v >= seuil_nm - 1e-9
+        lignes.append(f"prise {nom} : {v:.3f} N·m retenus au-delà du poids au serrage « {niveau} »"
+                      f" ({v / POUSSEE_PAS_NM:.1f} poussées de pas ; il en faut {CRITERE:g}) : "
+                      f"{'passe' if ok else 'ne passe pas'}")
+        if ok:
+            passent.append((v, nom))
+    if not passent:
+        lignes.append(f"aucune prise ne retient {seuil_nm:.2f} N·m : pas d'essai de 4 m, rapport "
+                      f"chiffré avant la prise B")
+        return None, lignes
+    v, choix = max(passent)
+    lignes.append(f"prise retenue pour l'essai de 4 m : {choix} ({v:.3f} N·m, la plus grande "
+                  f"marge)" if len(passent) > 1 else
+                  f"prise retenue pour l'essai de 4 m : {choix} ({v:.3f} N·m)")
+    return choix, lignes

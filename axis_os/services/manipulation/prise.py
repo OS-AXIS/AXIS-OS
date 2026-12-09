@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Callable, Dict, Iterable, Optional, Tuple
+from typing import Callable, Dict, Iterable, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -835,6 +835,28 @@ def couple_retenu(r: "ReglagesPrise", force_n: float) -> float:
     les joint, serrées de `force_n` chacune : leur frottement en rotation
     (voir ReglagesPrise, basculement)."""
     return 2.0 * (2.0 / 3.0) * r.frottement_main * max(0.0, force_n) * r.rayon_contact_main_m
+
+
+def force_au_contact(chaine, angles: Dict[str, float], tau: Dict[str, float],
+                     joints: Sequence[str], g: np.ndarray, biais: Dict[str, float],
+                     gains: Dict[str, float], amorti_m: float,
+                     tau0: Optional[Dict[str, float]] = None,
+                     g0: Optional[Dict[str, float]] = None) -> np.ndarray:
+    """Force (N, repère du bassin) qu'une main exerce sur ce qu'elle touche,
+    lue par l'OS : F = (J Jᵀ + λ² I)⁻¹ J Δτ, pseudo-inverse amortie de Jᵀ (λ :
+    `amorti_m`), J la jacobienne de son point de contact (`chaine`, aux
+    `angles` mesurés) et Δτ les couples de `joints`, corrigés de leur `biais`
+    puis de leur `gains` (calibrations des couples et de charge), le poids des
+    bras retiré (URDF, pesanteur `g`) ; avec `tau0` (et `g0`, le poids des bras
+    d'alors), la hausse depuis la fermeture. Celle de
+    ManipulationService._force_main, et des bancs qui serrent eux-mêmes (W7)."""
+    jac = chaine.jacobienne(angles, joints)
+    grav = chaine.couples_gravite(angles, joints, g)
+    d = np.array([(tau[j] - biais.get(j, 0.0)) / gains.get(j, 1.0) for j in joints]) - grav
+    if tau0 is not None:
+        d -= np.array([(tau0[j] - biais.get(j, 0.0)) / gains.get(j, 1.0)
+                       - (g0 or {}).get(j, 0.0) for j in joints])
+    return np.linalg.solve(jac @ jac.T + amorti_m * amorti_m * np.eye(3), jac @ d)
 
 
 def serrage_basculement(r: "ReglagesPrise", poids_n: float, prof_m: float, haut_m: float
