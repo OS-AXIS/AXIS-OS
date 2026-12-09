@@ -107,6 +107,18 @@ PRISES = {
     "C": PriseDex3("C", (0.100, 0.002), (-0.94, 0.16, 1.59), None, None,
                    "trépied : bouts du pouce, de l'index et du majeur sur le flanc, paume à 5,1 cm",
                    doigts=(-0.78, -0.39, -0.78, -0.39), saillie_m=0.051),
+    # D : A, plus les bouts de l'index et du majeur appuyés sur le flanc devant la
+    # paume (docs/validation_dex3.md §9.5). La paume posée comme A (pouce
+    # derrière l'arête côté robot) ; les doigts commandés à (-0,26 ; -0,36) rad :
+    # repoussés par le flanc, ils s'arrêtent vers (-0,065 ; -0,26), leurs bouts
+    # dans le plan de la paume à (16,3 ; ±2,8) cm (maillages), ~3,5 N chacun au kp
+    # de KP (0,29 et 0,15 N·m) : un contact étalé sur ~11 cm, de la paume au milieu
+    # du carton, là où A ne touchait que par 3 à 4 cm de paume au bord. Point de
+    # contact (lecture de l'OS) entre la paume et les bouts, là où porte le serrage.
+    "D": PriseDex3("D", (0.120, 0.0), (0.0, -0.30, 0.09), 0.046, None,
+                   "paume à plat sur le flanc et bouts de l'index et du majeur appuyés devant elle, "
+                   "pouce derrière l'arête côté robot",
+                   doigts=(-0.26, -0.36, -0.26, -0.36)),
 }
 
 

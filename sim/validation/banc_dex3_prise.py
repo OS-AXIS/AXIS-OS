@@ -49,6 +49,15 @@ COUPLE_MAX_NM = 1.5
 GLISSEMENT_DEG = 1.0
 RETOUR_S, REPOS_S = 1.0, 1.0
 LEVAGE_M = 0.05
+# Le carton levé, serrage gardé, TENUE_S de plus avant de juger la prise (essai
+# du 9/12, 19 h 40, docs/validation_dex3.md §9.3) : tenu en pendule, il se
+# balance au levage et s'arrête ; qui glisse continue. Tenu : il ne tourne plus
+# de BALANCEMENT_DEG_S la dernière seconde, et il s'est arrêté à POSE_MAX_DEG au
+# plus (au-delà, l'OS arrête le port pour le redresser, docs/validation_port_carton
+# §23.3) ; l'essai de couple part de là.
+TENUE_S = 2.0
+BALANCEMENT_DEG_S = 0.5
+POSE_MAX_DEG = 3.0
 # Outil de couple, contrôlé avant toute mesure : le carton posé sur son plateau,
 # un couple croissant autour du même axe doit le faire basculer sur son arête à
 # m g p / 2 (0,49 N·m), à OUTIL_TOLERANCE près ; sinon, aucune mesure n'est dite.
@@ -255,6 +264,36 @@ class EssaiCouple:
     def _vers_retour(self, t: float, rotation_rel: float) -> None:
         self.rotations[self.sens] = rotation_rel - self._ref
         self.phase, self._t_phase, self._depart_retour = "retour", t, self.couple
+
+
+def vitesse_fin(releve: List[Tuple[float, float]], duree_s: float = 1.0) -> float:
+    """Vitesse de rotation (rad/s) sur les `duree_s` dernières secondes d'un
+    relevé [(t, rotation rad)] : la pente entre son dernier point et le
+    premier de cette fenêtre (0 s'il n'y a pas deux points)."""
+    if len(releve) < 2:
+        return 0.0
+    t1, r1 = releve[-1]
+    debut = [(t, r) for t, r in releve if t >= t1 - duree_s]
+    t0, r0 = debut[0]
+    return (r1 - r0) / (t1 - t0) if t1 > t0 else 0.0
+
+
+def jugement_levage(leve_m: float, tourne_rad: float, vitesse_rad_s: float
+                    ) -> Tuple[bool, str]:
+    """La prise tient-elle le carton levé, avant l'essai de couple ? (vrai,
+    texte) : levé de 0,6 × LEVAGE_M au moins, immobile dans les mains
+    (BALANCEMENT_DEG_S au plus la dernière seconde), arrêté à POSE_MAX_DEG au
+    plus. Sinon (faux, la raison) : 0 retenu."""
+    vit, tour = math.degrees(vitesse_rad_s), math.degrees(tourne_rad)
+    if leve_m < 0.6 * LEVAGE_M:
+        return False, "le carton n'a pas suivi le levage, la prise ne le tient pas ; 0 retenu"
+    if abs(vit) > BALANCEMENT_DEG_S:
+        return False, (f"il tourne encore sous son seul poids ({vit:+.2f}°/s après {TENUE_S:g} s), "
+                       "la prise ne retient même pas son couple ; 0 retenu")
+    if abs(tour) > POSE_MAX_DEG:
+        return False, (f"arrêté à {tour:+.2f}° dans les mains, au-delà de {POSE_MAX_DEG:g}° (l'OS "
+                       "arrêterait le port pour le redresser) ; 0 retenu")
+    return True, f"arrêté à {tour:+.2f}° dans les mains ({vit:+.2f}°/s)"
 
 
 def retenu(glissements: Mapping[int, Optional[float]],

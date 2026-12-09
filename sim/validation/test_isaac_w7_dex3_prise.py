@@ -13,7 +13,7 @@ docs/validation_port_carton.md §27.2) au serrage que l'OS commande au port ;
 si les deux prises passent, la plus grande marge ; aucune : rapport chiffré
 avant la prise B (banc_dex3_prise.choisir).
 
-Trois prises, mesurées de la même façon (dex3.PRISES) :
+Quatre prises, mesurées de la même façon (dex3.PRISES) :
   A   paume à plat sur le flanc, pouce derrière l'arête côté robot ; sur ce
       carton, la ligne des mains passe à 7,7 cm du centre de gravité, que
       l'OS n'admet pas (tolerances_cg) : le banc la commande lui-même ;
@@ -21,7 +21,10 @@ Trois prises, mesurées de la même façon (dex3.PRISES) :
   C   trépied : les bouts du pouce, de l'index et du majeur sur le flanc, la
       paume à 5,1 cm de lui, les doigts préchargés (§8 : la paume Dex3-1 est
       bombée, elle touche presque en un point ; A et A' ne serraient que par
-      elle, doigts en retrait de 4 à 5 mm, pouce à 1 cm du carton).
+      elle, doigts en retrait de 4 à 5 mm, pouce à 1 cm du carton) ;
+  D   A, plus les bouts de l'index et du majeur appuyés sur le flanc devant
+      la paume (~3,5 N chacun) : un contact étalé sur ~11 cm (§9.5 ; W8 : un
+      contact étalé retient, un point non).
 Essai du 9 décembre 2026 (§8) : les formes de collision des mains reçoivent
 le rayon de torsion de banc_torsion, ramené au facteur que W8 a mesuré — sans
 effet mesurable (W8 du 9/12, 19 h 19, §9 : le même couple retenu avec et sans
@@ -38,11 +41,14 @@ si les plafonds des bras l'arrêtent à 1,5 N·m), et 12 N vrais pour comparer.
   0. debout, bras écartés (pose de garde), doigts de 0 à la pose de la prise
   1. outil de couple contrôlé : le carton posé bascule sur son arête à
      m g p / 2 (0,49 N·m) à 20 % près, sinon aucune mesure n'est dite
-  2. pour A puis A', pour chaque serrage : le carton posé devant le robot
+  2. pour chaque prise, pour chaque serrage : le carton posé devant le robot
      (banc_prise.poser_devant), les mains à 8 puis 3 cm de ses flancs, la
      référence des couples prise, le serrage atteint et tenu 1 s, le carton
-     levé de 5 cm, l'essai de couple (banc_dex3_prise.EssaiCouple), puis le
-     carton reposé et les mains rouvertes
+     levé de 5 cm et tenu 2 s (il doit s'y arrêter dans les mains, à 3° au
+     plus : banc_dex3_prise.jugement_levage, §9.3 ; avant, 1° de rotation au
+     levage suffisait à dire 0, ce qui comptait le balancement d'un pendule
+     qui s'arrête), l'essai de couple (banc_dex3_prise.EssaiCouple) depuis
+     là, puis le carton reposé et les mains rouvertes
 
 Les mains sont placées par la cinématique de l'OS (URDF Dex3-1, doigts
 compris : cinematique.ModeleBras), corrigée par les angles mesurés ; leur
@@ -677,21 +683,28 @@ def main():
             rot, rot_c = rotation_relative(rc_s, rm_s)   # au relevé, pendant le levage aussi
             etat.update(rot=rot, rot_carton=rot_c)
             pas()
+        # Tenue (§9.3) : levé, serrage gardé, B.TENUE_S de plus ; tenu en
+        # pendule, il se balance au levage puis s'arrête ; qui glisse continue.
+        etat["phase"] = "tenue"
+        releve_tenue = []
+        t0 = sim_t[0]
+        while sim_t[0] - t0 < B.TENUE_S and etat["chute"] is None:
+            serrer(B.LEVAGE_M)
+            rot, rot_c = rotation_relative(rc_s, rm_s)
+            etat.update(rot=rot, rot_carton=rot_c)
+            releve_tenue.append((sim_t[0], rot))
+            pas()
         leve = float(carton.get_world_pose()[0][2]) - z0
         tourne, _ = rotation_relative(rc_s, rm_s)
+        tient, texte_tenue = B.jugement_levage(leve, tourne, B.vitesse_fin(releve_tenue))
         texte_base = (f"serrage {atteint} ; levé de {100 * leve:.1f} cm, tourné de "
                       f"{math.degrees(tourne):+.2f}° dans les mains ; contacts au serrage, normal/total : "
                       f"{contacts_txt}")
         # Mains en place et serrage atteint : un carton qui ne suit pas le
-        # levage, ou qui tourne sous son seul poids, est un résultat, pas une
-        # panne du banc : la prise ne retient rien au-delà de son poids.
-        if leve < 0.6 * B.LEVAGE_M:
-            sortie = {"retenu": 0.0, "texte": texte_base + " : le carton n'a pas suivi le levage, "
-                                                           "la prise ne le tient pas ; 0 retenu"}
-        elif abs(tourne) > math.radians(B.GLISSEMENT_DEG):
-            sortie = {"retenu": 0.0, "texte": texte_base + " : il tourne sous son seul poids, la "
-                                                           "prise ne retient même pas son couple ; "
-                                                           "0 retenu"}
+        # levage, qui tourne encore sous son seul poids, ou qui s'arrête trop
+        # tourné est un résultat, pas une panne du banc : 0 retenu.
+        if not tient:
+            sortie = {"retenu": 0.0, "texte": f"{texte_base} : {texte_tenue}"}
         else:
             # Essai de couple, consignes des bras figées (l'OS tient son serrage
             # au port base arrêtée) ; rotation du carton par rapport aux mains.
@@ -722,7 +735,7 @@ def main():
                 f"{math.degrees(essai.residus.get(s, float('nan'))):+.2f}°)"
                 for s in (1, -1) if s in essai.au_repere)
             sortie = {"retenu": ret, "texte": (
-                f"{texte_base} ; glissement {sens}" + (
+                f"{texte_base} ; {texte_tenue} ; glissement {sens}" + (
                     f" ; retenu au-delà du poids {ret:.3f} N·m ({ret / B.POUSSEE_PAS_NM:.1f} poussées)"
                     if ret is not None else " ; essai inachevé")
                 + (f" ; à {essai.couple_repere:.2f} N·m, rotation {repere}" if repere else ""))}
