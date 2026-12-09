@@ -10,6 +10,23 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### Mains Dex3-1, étape 3a : banc statique de la prise, condition de l'essai de 4 m
+
+- Banc Isaac W7 (`lancer_posture.sh --mains dex3 --prise`) : le G1 avec mains Dex3-1,
+  immobile, serre le carton de l'essai de 4 m (0,5 kg) selon la prise A (pouce
+  derrière l'arête côté robot) puis A' (pouce au-dessus de l'arête du haut), au
+  plancher d'après le poids, au serrage que l'OS commande au port et à 12 N vrais, le
+  lève, et mesure le couple qu'elle retient au-delà de son poids (couple croissant
+  dans les deux sens jusqu'au glissement, le plus petit) ; outil de couple contrôlé
+  avant toute mesure. Critère : 2 poussées de pas (2 × 0,13 N·m) au serrage du port ;
+  la plus grande marge si les deux passent ; aucune : rapport avant la prise B.
+- `dex3.PRISES`, `pose_prise`, `miroir` : les deux prises (le pouce dépasse de la paume
+  d'au moins 3,7 cm : une paume ne serre à plat que pouce au-delà d'une arête).
+- `cinematique.ModeleBras(URDF_G1_29DOF_DEX3, main="hand_palm_link")` : bras jusqu'à la
+  paume Dex3-1, doigts compris (0,697 kg) ; `au_contact(bout_m, bout_z_m)`.
+  `prise.force_au_contact` : la lecture d'un serrage par l'OS, partagée avec les bancs.
+  Paumes caoutchouc inchangées, au bit près. Détail dans docs/validation_dex3.md, §7.
+
 ### Mains Dex3-1, étape 2 : le profil déclare les mains, l'OS les vérifie, la prise dépend de l'effecteur
 
 - Profil du robot : entrée `mains` (`paumes_caoutchouc`, `dex3`, `pince`, `aucune`),
