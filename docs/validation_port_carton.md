@@ -3706,6 +3706,13 @@ chute ; aucun test existant modifié.
 
 ## 29. Les §25 à §27 relus après l'essai W7 du 9 décembre 2026 : la torsion des contacts dans PhysX
 
+> **Corrigé au §30** (W8, 9 décembre 2026, 19 h 19). La prémisse de ce
+> paragraphe est fausse : PhysX ne retient rien sur un contact à un seul point,
+> rayon de torsion ou pas, et les rayons posés ne changent rien. Et la
+> conclusion « a fortiori » sur le §27.2 ne tient plus : posée à plat, la main
+> caoutchouc retient 0,357 N·m à 8,8 N par main ; au T1, l'OS la pose inclinée
+> de 12° sur le flanc.
+
 L'essai W7 du 9 décembre (docs/validation_dex3.md, §8) a montré que PhysX ne
 retient rien en rotation autour de la normale d'un contact à un seul point
 d'ancrage (moins de 2,5 cm d'étendue) tant que `physxCollision:torsionalPatchRadius`

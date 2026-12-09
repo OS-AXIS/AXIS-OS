@@ -61,12 +61,13 @@ def mains_caoutchouc(stage, racine: str = "/World/g1") -> int:
 
 def torsion_caoutchouc(stage, racine: str = "/World/g1",
                        resultat_w8: str = "/isaac-sim/videos/torsion_w8.json") -> str:
-    """Le rayon de torsion réaliste et prudent des mains caoutchouc
-    (banc_torsion.RAYONS_CAOUTCHOUC : 0,5 mm) sur leurs formes de collision,
-    ramené au facteur de PhysX que W8 a mesuré s'il a tourné : sans lui,
-    PhysX ne retient rien en torsion sur un contact à un seul point d'ancrage
-    (docs/validation_dex3.md §8). AVANT world.reset(). Rend ce qu'il en dit au
-    journal."""
+    """Le rayon de torsion des mains caoutchouc (banc_torsion.RAYONS_CAOUTCHOUC :
+    0,5 mm) sur leurs formes de collision, ramené au facteur de PhysX que W8
+    a mesuré s'il a tourné (docs/validation_dex3.md §8). W8 du 9/12 (§9) : sans
+    effet mesurable dans Isaac Sim 6.1 — un contact à un seul point ne retient
+    rien, rayon ou pas ; un contact étalé retient par ses points d'ancrage.
+    Gardé, aucun résultat n'en dépend. AVANT world.reset(). Rend ce qu'il en
+    dit au journal."""
     import banc_torsion as T
     facteur, regle, texte_w8 = T.lire_resultat(resultat_w8)
     _, texte = T.regler_torsion(stage, racine, T.rayons_physx(T.RAYONS_CAOUTCHOUC, facteur))

@@ -14,10 +14,12 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 - Banc minimal W8 (`lancer_posture.sh --torsion`, sans robot) : le frottement de
   torsion de PhysX mesuré (plaque, sphère, paume Dex3-1, main caoutchouc ; sans rayon,
-  avec), son facteur et sa règle écrits pour W7. PhysX ne retient rien en torsion sur
-  un contact à un seul point d'ancrage sans `minTorsionalPatchRadius` (SDK 5.3).
-- Rayons de torsion réalistes et prudents posés sur les mains (`banc_torsion` :
-  paume Dex3-1 3 mm, bouts des doigts 0,5 mm, main caoutchouc 0,5 mm) : W7, T1, posture.
+  avec), son facteur et sa règle écrits pour W7. Mesuré le 9/12 : les rayons de
+  torsion ne changent rien dans Isaac Sim 6.1 ; un contact à un seul point ne retient
+  rien, un contact étalé retient par ses points d'ancrage (docs/validation_dex3.md §9).
+- Rayons de torsion posés sur les mains (`banc_torsion` : paume Dex3-1 3 mm, bouts des
+  doigts 0,5 mm, main caoutchouc 0,5 mm) : W7, T1, posture. Sans effet mesurable
+  (W8) ; gardés, aucun résultat n'en dépend.
 - `dex3.PRISES["C"]` : un trépied des bouts du pouce, de l'index et du majeur sur le
   flanc, la paume à 5,1 cm, doigts préchargés ; `PriseDex3.doigts`, `saillie_m`
   (A et A' inchangées). W7 mesure A, A' et C, dit qui touche (toutes directions),

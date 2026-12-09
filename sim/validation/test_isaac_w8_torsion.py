@@ -9,6 +9,10 @@ PhysX ne retient en torsion un contact à un seul point d'ancrage que si
 physxCollision:torsionalPatchRadius ou minTorsionalPatchRadius sont non nuls
 (0 par défaut, et le dépôt ne les réglait nulle part). Les en-têtes du SDK le
 disent (banc_torsion) ; ce banc le mesure, sans robot.
+Mesuré le 9 décembre 2026, 19 h 19 (docs/validation_dex3.md §9) : HYPOTHÈSE
+INFIRMÉE. Les rayons ne changent rien ; un point ne retient rien, rayon ou
+pas ; un contact étalé retient par ses points d'ancrage (plaque 0,638 N·m,
+paume Dex3-1 0,531, main caoutchouc 0,357 à 8,8 N, posées à plat).
 
 Onze montages, côte à côte et sans lien entre eux (banc_torsion.cas_banc) :
 le carton de T1 (0,5 kg), pesanteur coupée (la torsion seule), serré entre

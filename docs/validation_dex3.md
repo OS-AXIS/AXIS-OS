@@ -348,6 +348,12 @@ valent 0 partout. Et huit doigts sont dits « hors limites » de l'URDF, jusqu'�
 
 ### 8.1 Pourquoi A et A' ne tiennent pas : une paume bombée, touchée au bord du carton
 
+> **Corrigé au §9.1** (W8 du même soir) : dans PhysX, la paume est l'enveloppe
+> convexe de ce maillage ; posée à plat sur un flanc, elle touche par 3 points
+> étalés sur 7,3 cm et retient 0,531 N·m. A et A' ne tiennent pas parce que
+> l'arête du carton coupe ce contact à 3 à 4 cm, pas parce que la paume touche
+> en un point.
+
 Le maillage de la paume (unitree_ros) n'est pas plat : sa face est une **bande en
 relief de ~5 mm sur 3,2 cm** (x de 4,6 à 5,1 cm le long de la paume, z de -1,7 à
 +1,5 cm), plate à 0,2 mm près dans sa longueur, avec derrière elle un plateau
@@ -364,6 +370,10 @@ ailleurs.
   ce qu'il fait sans rien autour de la normale des contacts pour le retenir.
 
 ### 8.2 Le frottement de torsion dans PhysX (point 1)
+
+> **Mesuré au §9.1 : hypothèse infirmée.** Les rayons de torsion ne changent rien
+> dans Isaac Sim 6.1 (le même couple retenu, au millième, avec et sans) ; un
+> contact à un seul point ne retient rien, rayon ou pas.
 
 Les en-têtes du SDK PhysX 5.3.1 (`PxShape.h`, `PxSceneDesc.h` ; la version que
 SAPIEN embarque, lue sans l'exécuter) disent :
@@ -411,6 +421,11 @@ plus de deux fois plus avec 10 mm ; le facteur de PhysX (couple mesuré sur
 
 ### 8.3 Les rayons des mains : réalistes et prudents (point 1 b)
 
+> **Corrigé au §9.2** : posés, mais sans effet mesurable (W8) ; gardés, aucun
+> résultat n'en dépend. « Aucune prise qui ne serre que par la paume ne
+> passera » ne vaut que pour A et A' (paume coupée par une arête) : posée à plat
+> sur un flanc, la paume Dex3-1 retient 0,531 N·m (W8).
+
 Le couple qu'un contact retient autour de sa normale vaut μ N × le bras de levier
 moyen du frottement sur son patch (`banc_torsion.levier_moyen`) ; PhysX applique
 μ N r sur un patch à un point d'ancrage (le facteur, W8 le vérifie). On prend le
@@ -446,6 +461,8 @@ poids. Aucune prise qui ne serre que par la paume ne passera : le bras de levier
 doit venir des doigts.
 
 ### 8.4 Les §25 à §27 relus
+
+> **Relus de nouveau** au §9 et dans docs/validation_port_carton.md, §30.
 
 Voir docs/validation_port_carton.md, §29 : les valeurs de frottement en rotation
 des paumes caoutchouc venaient de PhysX sans rayon ; les conclusions tiennent.
@@ -547,9 +564,49 @@ W7). Aucun test existant modifié.
 
 ### 8.10 Ce qui reste incertain
 
-- L'enfoncement de 0,1 mm et les matériaux (§8.3) : les rayons sont un minimum.
+- L'enfoncement de 0,1 mm et les matériaux (§8.3) : les rayons sont un minimum
+  (sans effet dans Isaac Sim 6.1, §9.2).
 - L'enveloppe convexe des paumes dans PhysX (64 sommets au plus par défaut) peut
   lisser la bande de la paume : W7 dit l'approximation et la limite de sommets
   qu'il trouve, W8 la reproduit avec les réglages par défaut.
 - Le kp des doigts (1,5, celui de l'exemple du SDK) : plus raide, C céderait moins.
 - Le frottement réel des bouts de doigts sur le carton : 0,8, celui que l'OS suppose.
+
+## 9. Essais W8 et W7 du 9 décembre 2026 (19 h 19 et 19 h 40) : ce n'est pas la torsion, c'est la façon dont les mains touchent
+
+### 9.1 W8 : l'hypothèse de torsion infirmée ; un contact étalé retient
+
+Outil contrôlé (le carton libre tourne de 11,07° pour 10,74° attendus). Serrage
+de 10 N par forme, μ 0,8, deux contacts par carton :
+
+| forme | sans rayon | avec rayon | points de contact, étendue |
+|---|---|---|---|
+| plaque 8 × 8 cm | 0,638 N·m | 0,638 (3 mm) | 4 sur 11,3 cm |
+| sphère 3 cm | 0,000 | 0,000 (3 et 10 mm ; 3 mm sur le carton seul) | 1 |
+| paume Dex3-1, à plat | 0,531 (à ~11 N) | 0,529 (3 mm) | 3 sur 7,3 cm |
+| main caoutchouc, à plat | 0,357 (à 8,8 N) | 0,357 (0,5 mm) | 3 sur 7,3 cm |
+
+- **Les rayons de torsion ne changent rien** dans Isaac Sim 6.1 (facteur mesuré
+  0,006 au lieu de 1) : un contact à un seul point ne retient rien, rayon ou pas.
+- **Un contact étalé retient**, par ses points d'ancrage : la plaque, la paume
+  Dex3-1 et même la main caoutchouc, posées à plat, retiennent 0,36 à 0,64 N·m,
+  1,4 à 2,5 fois le critère de l'essai de 4 m (2 × 0,13 N·m).
+- Ce que ces chiffres valent pour le vrai matériel. PhysX met le frottement sur
+  quelques points (les sommets de l'enveloppe convexe). Sur la plaque, il
+  retient 1,30 fois ce que donne une pression uniforme sur la même face (0,490
+  N·m) ; sur la main caoutchouc, 1,39 fois une pression uniforme le long de ses
+  7,3 cm (0,257 N·m). Un vrai tampon souple répartit sa pression ; ses bords
+  portent moins. **Risque : la simulation est optimiste d'un facteur ~1,3 à 1,7
+  sur la torsion d'un contact étalé.** Une prise doit donc passer le critère au
+  banc avec cette marge pour qu'on y croie sur le vrai robot.
+
+### 9.2 Les rayons de torsion de #62 : gardés, sans effet ; pourquoi
+
+Ils sont posés par W7, T1 et le banc de posture (`banc_torsion.regler_torsion`).
+W8 a montré qu'ils ne changent rien : aucun résultat n'en dépend, ni dans un sens
+ni dans l'autre. Les retirer changerait des vérifications de tests existants
+(`test/test_banc_torsion.py`, §2 et §5, qui contrôlent qu'ils sont posés) : je ne
+le fais pas sans ton accord. S'ils restaient un jour sans effet, ils resteraient
+inoffensifs ; si une version de PhysX se mettait à les appliquer, ce seraient
+des valeurs prudentes (§8.3). La doc et les commentaires qui leur prêtaient un
+effet sont corrigés (§8.2, §8.3, docs/validation_port_carton.md §29, CHANGELOG).

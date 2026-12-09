@@ -18,6 +18,16 @@ Ce que dit PhysX 5 (en-têtes du SDK 5.3.1, PxShape.h et PxSceneDesc.h) :
 D'où l'hypothèse que W8 mesure : sans ces rayons, un contact presque ponctuel
 (paume bombée, bout de doigt) ne retient rien en rotation autour de sa
 normale ; un contact plan, avec deux points d'ancrage éloignés, retient.
+
+MESURÉ PAR W8 le 9 décembre 2026 (torsion_w8_20261209_1919, Isaac Sim 6.1,
+docs/validation_dex3.md §9) : ces rayons NE CHANGENT RIEN. Le même couple
+retenu, au millième près, sans rayon et avec, pour les quatre formes (plaque
+0,638 N·m ; paume Dex3-1 0,531 et 0,529 ; main caoutchouc 0,357 ; sphère 0,000
+avec 0, 3 et 10 mm). Un contact à un seul point ne retient rien, rayon ou pas ;
+un contact à plusieurs points d'ancrage retient par leur écart : la paume
+Dex3-1 et la main caoutchouc, posées à plat, touchent par 3 points étalés sur
+7,3 cm. Les rayons restent posés par les bancs (sans effet mesurable ; les
+retirer changerait des tests existants) : aucun résultat n'en dépend.
 """
 from __future__ import annotations
 
@@ -66,6 +76,8 @@ RIEN_NM = 0.02
 # ENFONCEMENT_M : ce dont le carton ondulé cède au moins sous un contact de
 # 7 à 12 N. Hypothèse prudente, non mesurée (sa raideur dans l'épaisseur n'est
 # pas publiée pour ces cartons) : le vrai patch est plus grand.
+# W8 (9/12/2026) : sans effet dans Isaac Sim 6.1, ni sur un point ni sur un
+# contact étalé (en-tête du module) ; gardés, aucun résultat n'en dépend.
 ENFONCEMENT_M = 0.0001
 RAYONS_DEX3 = {"hand_palm_link": 0.003, "hand_thumb": 0.0005, "hand_index": 0.0005,
                "hand_middle": 0.0005}
