@@ -415,6 +415,11 @@ class FacadeServices:
         self._ctl: Optional[dict] = None       # contrôle avant la prise en cours
         self._observation_requise = False
         self._realignements = 0
+        # Accostage face au colis lui-même (accoster(aligner_sur_colis=True)) ;
+        # calibration de charge lancée (calibrer_charge), à reprendre si l'OS
+        # demande de recaler le cap (_suivre_calibration).
+        self._aligner_sur_colis = False
+        self._calibration: Optional[dict] = None
         self.veut_percevoir = False        # la boucle doit rendre la caméra
         self._t_visee = 0.0
         # Début de la stabilisation ; dernière position de référence
@@ -672,17 +677,19 @@ class FacadeServices:
         self._insertion = None
         return self._partir(poste, cible, poste_depose=poste)
 
-    def accoster(self, colis: Colis) -> Tuple[bool, str]:
+    def accoster(self, colis: Colis, aligner_sur_colis: bool = False) -> Tuple[bool, str]:
         """Approche d'un colis à prendre, en trois poses alignées sur le cap
         de prise : la pré-pose (navigation), la pose d'attente, mains encore
         devant le carton (accostage fin), puis la cible de prise, mains
         autour du carton (insertion, après l'ouverture des bras). Une cible
         à plus de 3 m du robot est refusée : ce colis n'est pas celui de la
-        table.
+        table. `aligner_sur_colis` : l'insertion face au colis revu, pas sur
+        le cap mesuré (_cap_insertion).
 
         Toute estimation antérieure du carton est oubliée : il sera revu à
         la visée, puis après l'arrêt devant lui (voir ConfigFacade,
         observation)."""
+        self._aligner_sur_colis = aligner_sur_colis
         c, s = math.cos(self.cap_prise), math.sin(self.cap_prise)
         self._oublier(colis.couleur)
         cible, raison = self._cible_prise(colis.position)
@@ -833,6 +840,8 @@ class FacadeServices:
             self._t_posture += dt
             if self._obs is not None:
                 self._obs["debut"] += dt
+        if self._calibration is not None:
+            self._suivre_calibration()
         if self.manip.etat is Etat.RAMENER or getattr(self.manip, "penche", False) \
                 or getattr(self.manip, "attente_marge", False):
             # Carton en train de revenir contre le buste, ou penché, ou sa marge
@@ -1032,8 +1041,10 @@ class FacadeServices:
             return
         etat = self._pas_accostage()
         if etat == "ARRIVE" and self._phase == "RECUL":
-            if self.manip.etat is Etat.LIBRE:
-                self.manip.reinitialiser()    # dégagé : bras au port
+            # Dégagé : bras au port ; déjà au port après la masse de référence
+            # reposée, sa calibration en attente du recalage du cap (gardée).
+            if self.manip.etat is Etat.LIBRE and getattr(self.manip, "cap_a_recaler", None) is None:
+                self.manip.reinitialiser()
             self._lancer_nav()
         elif etat == "ARRIVE":
             # Arrivé : d'abord s'immobiliser, ensuite seulement bouger les
@@ -1200,7 +1211,8 @@ class FacadeServices:
         # et cumulerait, l'erreur de la marche.
         cap_mesure = self._pose().cap
         de_travers = abs(math.degrees(_angle(cap_mesure - self.cap_prise))) > cfg.tol_cap_prise_deg
-        cible, raison = self._cible_prise(centre, cap=self.cap_prise if de_travers else cap_mesure)
+        cible, raison = self._cible_prise(centre, cap=self._cap_insertion(cap_mesure, de_travers,
+                                                                          lacet))
         if cible is None:
             self._journal(f"carton {v.couleur} revu : {raison}")
             self._etat_accostage = "ECHEC"
@@ -1220,6 +1232,21 @@ class FacadeServices:
         self.stats["realignements"] = self.stats.get("realignements", 0) + 1
         self._journal(f"carton {v.couleur} : recul à la pose d'attente, nouvelle observation "
                       f"(réalignement {self._realignements}/{cfg.realignements_max})")
+
+    def _cap_insertion(self, cap_mesure: float, de_travers: bool, lacet: float) -> float:
+        """Cap de la pose de prise : face à la table si le robot est de
+        travers, sinon celui qu'il a (mesuré). Accostage face au colis
+        (accoster(aligner_sur_colis=True), la masse de référence d'une
+        calibration reprise) : face au colis revu, ses faces en travers des
+        mains, s'il est à tol_cap_prise_deg près du cap de prise ; les deux
+        bras alors symétriques (ManipulationService.cap_a_recaler)."""
+        if de_travers:
+            return self.cap_prise
+        if self._aligner_sur_colis:
+            face = self.cap_prise + self._demi_tour(lacet - self.cap_prise)
+            if abs(math.degrees(face - self.cap_prise)) <= self.cfg.tol_cap_prise_deg:
+                return face
+        return cap_mesure
 
     @staticmethod
     def _demi_tour(a: float) -> float:
@@ -1396,7 +1423,8 @@ class FacadeServices:
         # prise seulement : au-delà, réalignement face à la table.
         cap_mesure = self._pose().cap
         de_travers = abs(math.degrees(_angle(cap_mesure - self.cap_prise))) > cfg.tol_cap_prise_deg
-        cible, raison = self._cible_prise(centre, cap=self.cap_prise if de_travers else cap_mesure)
+        cible, raison = self._cible_prise(centre, cap=self._cap_insertion(cap_mesure, de_travers,
+                                                                          lacet))
         if cible is None:
             self._journal(f"carton {v.couleur} revu : {raison}")
             self._etat_accostage = "ECHEC"
@@ -1670,7 +1698,9 @@ class FacadeServices:
         accostée comme un carton (accoster), revue après l'arrêt, prise par
         la même prise, avec la même exemption du gardien
         (ManipulationService.calibrer_charge). Une personne qui approche
-        arrête le robot, comme pendant toute prise."""
+        arrête le robot, comme pendant toute prise. Mains pas alignées sur
+        elle : l'OS la repose sans la peser, et la façade la reprend, face à
+        elle (_suivre_calibration)."""
         if self._observation_requise and (self._observe is None
                                           or self._observe.couleur != colis.couleur):
             return False, (f"calibration de charge refusée — masse de référence pas revue après "
@@ -1681,7 +1711,54 @@ class FacadeServices:
         r = self.manip.calibrer_charge(Objet(colis.position, self.cfg.largeur,
                                              self.cfg.profondeur, self.cfg.hauteur,
                                              lacet=colis.lacet), masse_kg, enregistrer=enregistrer)
+        if r.ok:
+            self._calibration = {"colis": colis, "masse_kg": masse_kg, "enregistrer": enregistrer,
+                                 "accostage": False}
         return r.ok, r.reason or ""
+
+    def _suivre_calibration(self) -> None:
+        """La calibration de charge lancée par calibrer_charge, si l'OS la met
+        en attente (ManipulationService.cap_a_recaler : mains pas alignées
+        sur la masse de référence, reposée sans être pesée) : nouvel
+        accostage de la masse, l'insertion face à elle (aligner_sur_colis),
+        revue après l'arrêt et de près comme toute prise, puis reprise.
+        Accostage ou reprise en échec : calibration abandonnée (gains d'avant
+        gardés), mains ouvertes en grand."""
+        cal = self._calibration
+        cap = getattr(self.manip, "cap_a_recaler", None)
+        if cal["accostage"]:
+            if cap is None:
+                self._calibration = None          # abandonnée ailleurs (reinitialiser)
+                return
+            nav = self.navigation()
+            if nav == "EN_ROUTE":
+                return
+            cal["accostage"] = False
+            ok, raison = (self.calibrer_charge(self._observe, cal["masse_kg"], cal["enregistrer"])
+                          if nav == "ARRIVE" else
+                          (False, "accostage en échec"
+                           + (f" ({self.raison_echec})" if self.raison_echec else "")))
+            if not ok:
+                self._calibration = None
+                self._journal(f"calibration de charge : reprise impossible — {raison}")
+                self.reinitialiser_manipulation()
+            return
+        if cap is None:
+            if self.manip.etat in (Etat.LIBRE, Etat.ECHEC):
+                self._calibration = None          # finie, ou refusée par l'OS
+            return
+        if self.manip.etat is not Etat.LIBRE:
+            return                                # masse encore en repose, bras au port ensuite
+        self._journal(f"calibration de charge : masse de référence reposée sans être pesée, mains "
+                      f"pas alignées sur elle (robot à {math.degrees(cap):+.1f}° d'elle) — nouvel "
+                      f"accostage, face à elle, puis reprise")
+        ok, raison = self.accoster(cal["colis"], aligner_sur_colis=True)
+        if not ok:
+            self._calibration = None
+            self._journal(f"calibration de charge : nouvel accostage refusé — {raison}")
+            self.reinitialiser_manipulation()
+            return
+        cal["accostage"] = True
 
     def _redresser(self) -> Tuple[bool, str]:
         """Revenir droit : le torse d'abord, l'objet tenu en place

@@ -488,6 +488,19 @@ class ReglagesPrise:
     masse_reference_min_kg: float = 0.5
     gain_coude_min: float = 0.85
     gain_coude_max: float = 1.15
+    # Avant de peser la masse de référence : les points de contact des deux
+    # mains à ecart_mains_calibration_m près l'un de l'autre, en profondeur et
+    # en hauteur (repère du bassin). Le partage moitié-moitié n'est sûr que
+    # pour deux bras en postures symétriques, aux erreurs d'estimation des
+    # forces semblables. Essai GPU du 8 décembre 2026, 19 h 36 : mains à
+    # 5,5 cm l'une de l'autre en profondeur (le robot de travers devant la
+    # masse), partage vrai 51/49 mais estimé 67/33, gains de 1,491 et 0,807
+    # refusés ; à 13 h 25, 0,9 cm, acceptée (docs/validation_port_carton.md
+    # §27.4). Plus loin : masse reposée sans être pesée, le cap du robot à
+    # recaler sur elle, puis reprise (ManipulationService.cap_a_recaler), au
+    # plus recalages_calibration_max fois ; au-delà, refus, gains d'avant gardés.
+    ecart_mains_calibration_m: float = 0.01
+    recalages_calibration_max: int = 2
     marge_serrage_n: float = 1.0
     penetration_poids_max_m: float = 0.06
     duree_serrage_poids_max_s: float = 3.0

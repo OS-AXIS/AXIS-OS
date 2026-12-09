@@ -34,6 +34,7 @@ test_sdk_animations.py 31
 test_poids_qui_chute.py 30
 test_prise_pendule.py 30
 test_repose_sure.py 30
+test_calibration_alignement.py 30
 test_calibration_charge.py 28
 test_mission_lock.py 28
 test_suivi_personne_bac_a_sable.py 24
