@@ -10,6 +10,23 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### Calibration de charge : les mains alignées sur la masse avant de la peser
+
+- `ReglagesPrise.ecart_mains_calibration_m` (1 cm) et `recalages_calibration_max`
+  (2) : avant la pesée de la masse de référence, les points de contact des deux
+  mains à 1 cm près l'un de l'autre, en profondeur et en hauteur (bras
+  symétriques : le partage moitié-moitié est sûr). Sinon, la masse est reposée
+  sans être pesée et la calibration attend : `ManipulationService.cap_a_recaler`
+  (rad) dit de combien tourner le robot ; `calibrer_charge`, appelée de nouveau
+  avec les mêmes arguments, la reprend ; une autre prise l'abandonne ; à la
+  troisième, refus, gains d'avant gardés. Le refus hors de [0,85 ; 1,15] est
+  inchangé.
+- `FacadeServices.accoster(colis, aligner_sur_colis=False)` : l'insertion face au
+  colis revu (à `tol_cap_prise_deg` près du cap de prise). La calibration lancée
+  par `FacadeServices.calibrer_charge` est reprise d'elle-même, face à la masse,
+  quand l'OS le demande ; le banc T1 l'attend. Détail dans
+  docs/validation_port_carton.md, §28.
+
 ### La base à 0,15 m/s pendant le port, un carton tenu
 
 - `ReglagesPrise.vitesse_port_max_m_s` (0,15 m/s), rendu par

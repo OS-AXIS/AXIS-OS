@@ -107,7 +107,12 @@ L'assistant demande une action impossible à distance, par exemple :
    jamais mis en route). Le robot la prend comme un carton (sa prise ordinaire, la même exemption du gardien),
    la soulève de quelques centimètres, jusqu'à ses mains mesurées montées
    d'au moins 2 cm (décollée de la table, pas seulement soulagée : essai GPU
-   du 3 décembre 2026), la pèse bras immobiles (5 s), la
+   du 3 décembre 2026), vérifie que ses deux mains la tiennent alignées
+   (points de contact à 1 cm près en profondeur et en hauteur : bras
+   symétriques ; essai GPU du 8 décembre 2026, 19 h 36 : 5,5 cm, robot de
+   travers devant elle, gains faux et refusés) — sinon il la repose sans la
+   peser, se replace face à elle et la reprend, deux fois au plus, puis
+   refuse —, la pèse bras immobiles (5 s), la
    repose et desserre ; ni serrée plus, ni portée. Son poids, partagé
    moitié-moitié entre les deux mains, donne le gain du couple estimé de
    chaque coude, gardé dans le **profil du robot** avec sa date. Hors de ses

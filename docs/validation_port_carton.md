@@ -3637,3 +3637,69 @@ Ne change pas : aucun code de l'OS (JointSafetyGuard, GardienProximite,
 VLAService, plafonds, facteur 2, μ 0,8, marge base arrêtée, détection de
 rotation, redressement, calibration et ses bornes) ; aucun test existant
 modifié.
+
+## 28. Calibration de charge : les mains alignées sur la masse avant de la peser
+
+Suite du §27.4 (recommandé : l'alignement). Le gain de chaque coude se calcule
+en partageant le poids de la masse de référence moitié-moitié entre les mains ;
+ce partage n'est sûr que pour deux bras en postures symétriques, aux erreurs
+d'estimation des forces semblables.
+
+- **La règle, dans l'OS** (`ReglagesPrise.ecart_mains_calibration_m`, 1 cm) :
+  à la confirmation de la prise de la masse (en haut du levage), avant la
+  pesée, les points de contact des deux mains (angles mesurés, repère du
+  bassin) à 1 cm près l'un de l'autre, en profondeur et en hauteur. Plus loin,
+  la masse n'est pas pesée : reposée là où elle a été prise, bras au port ; la
+  calibration attend (`ManipulationService.cap_a_recaler` : le lacet de la
+  masse dans le repère du bassin, celui de la prise planifiée). Au plus
+  `recalages_calibration_max` (2) fois ; la troisième, refus, gains d'avant
+  gardés. Une autre prise pendant l'attente abandonne la calibration (jamais
+  un carton pesé comme masse de référence). Le refus hors de [0,85 ; 1,15],
+  après la pesée, est inchangé.
+- **La reprise, dans l'app de tri** (`FacadeServices`) : nouvel accostage de
+  la masse (recul, navigation, visée, observation après l'arrêt, revue de près
+  avant de fermer : pas de prise à l'aveugle), l'insertion face à elle
+  (`accoster(aligner_sur_colis=True)` : le cap de la masse revue, s'il est à
+  `tol_cap_prise_deg`, 4°, près du cap de prise ; au-delà, face à la table,
+  comme avant), puis la même prise. Accostage ou reprise en échec : calibration
+  abandonnée, gains d'avant, mains ouvertes en grand. Le recul de sortie ne
+  réinitialise plus la prise pendant l'attente : il aurait abandonné la
+  calibration, et les bras sont déjà au port.
+- **Banc T1** : la calibration n'est dite finie qu'une fois la masse reprise
+  et pesée (`manip.cap_a_recaler`), en 180 s au plus (60 avant).
+
+| | écart des contacts, profondeur / hauteur | décision |
+|---|---|---|
+| essai du 8/12, 13 h 25 | +0,9 / +0,2 cm | pesée (acceptée à l'essai) |
+| essai du 8/12, 19 h 36 | +5,5 / +1,2 cm | reposée, cap à recaler (gains 1,491 et 0,807 à l'essai, refusés) |
+| robot simulé, masse tournée de 1° | 0,7 cm | pesée |
+| … de 2° | 1,5 cm | reposée, cap à recaler de 2,0° |
+| … de 3° | 2,2 cm | reposée ; le robot tourné face à elle : 0,0 cm, pesée, gains 1,023 et 0,957 pour 1,047 et 0,980 faussés (2,3 %) |
+| … de 5° | 3,6 cm | reposée, cap à recaler de 5,0° |
+| rejeu de 19 h 59 (robot à 87°, masse à 90°) | 2,0 cm, puis 0,7 cm après le raccostage (robot à 89,0°) | reposée, raccostée, pesée ; gains 0,890 et 1,070, dans les 90 s que le rejeu lui laisse |
+
+- **Sans la règle**, dans le robot simulé, la masse tournée de 1,5 à 5° n'est
+  pas pesée du tout : les bras ne restent pas immobiles (15 à 36 lectures sur
+  les 100 exigées), calibration impossible. Dans Isaac, à 19 h 36, elle était
+  pesée, avec des gains faux, refusés.
+- **L'angle à recaler** : celui de la ligne des contacts surestime de 25 % le
+  lacet de la masse sur le robot simulé (3,8° pour 3°) ; celui de la prise
+  planifiée le donne exactement. L'app, elle, se replace sur le lacet de la
+  masse revue par la caméra.
+- **Seuil serré** : 13 h 25 était à 0,9 cm, à 1 mm du seuil. Une reprise de
+  plus coûte ~40 s ; elle ne fausse rien.
+- **À vérifier sur GPU** (prochain essai T1) : la reprise face à la masse
+  dans Isaac, le cap tenu à 1° à l'insertion (~0,6 cm d'écart attendu), et sa
+  durée.
+
+Tests : `test/test_calibration_alignement.py` (les deux calibrations du
+8 décembre, l'OS seul, la façade de travers à 87°, la masse retirée pendant le
+raccostage, le banc T1). Sans le correctif, ce test échoue
+(`cap_a_recaler` absent). Le rejeu de 19 h 59 (`test_rejeu_1959_complet`),
+inchangé, passe désormais par le raccostage.
+
+Ne change pas : JointSafetyGuard, GardienProximite (la même exemption que
+toute prise), VLAService, les plafonds de couple, le facteur 2, μ 0,8, la
+marge jugée base arrêtée, la détection de rotation, « pas de prise à
+l'aveugle », le refus de calibration hors de [0,85 ; 1,15], le poids qui
+chute ; aucun test existant modifié.
