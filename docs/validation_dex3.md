@@ -215,8 +215,9 @@ marge ; aucune : rapport chiffré avant la prise B.
   si le pouce passe au-delà d'une arête de l'objet. « Serrer entre paumes »
   (§6) se fait donc pouce derrière une arête.
 - **Index et majeur se plient dans le plan de la paume** : paume contre un
-  flanc, leur bout reste à sa hauteur et appuie sur le flanc ; il ne passe
-  jamais sous le fond.
+  flanc, leur bout reste à sa hauteur ; il ne passe jamais sous le fond.
+  ~~et appuie sur le flanc~~ : FAUX, corrigé au §8.5 — à la pose ouverte, leur
+  bout reste 4 à 5 mm en retrait de la face de la paume, qui touche seule.
 - **« Doigts sous l'arête » ne se fait pas tel quel** : le carton serré ne
   bouge plus dans les mains, le lever ne change rien, et pendant le serrage
   il est posé sur la table : rien des mains n'est plus bas que son fond. Il y
@@ -325,3 +326,230 @@ le lanceur.
 - Ensuite : étape 3b, la prise choisie dans l'OS (robot simulé d'abord, les
   capteurs de pression jamais plus parfaits que les vrais), puis T1 ; l'essai
   de 4 m (étape 4) seulement si le critère est tenu.
+
+## 8. Essai W7 du 9 décembre 2026 : aucune prise ne tient ; la torsion des contacts, les doigts, la prise C
+
+Banc W7 de main (`dex3_prise_20261209_1735`, avec W6 `dex3_posture_20261209_1726`,
+passé). L'outil de couple est contrôlé (0,528 N·m pour 0,491 attendus) ; le robot
+ne tombe pas ; aucune consigne n'est refusée. Mais **aucune prise ne retient rien** :
+
+| prise | serrage | serrage lu / vrai par main | levé (5 cm visés) | tourné dans les mains |
+|---|---|---|---|---|
+| A | plancher | 6,9 / 7,4 N | 2,6 cm | +18,7° : ne suit pas le levage |
+| A | port | 10,4 / 10,6 N | 2,7 cm | +19,0° |
+| A | 12 N vrais | 11,0 / 12,1 N | 2,7 cm | +18,9° |
+| A' | plancher | 7,5 / 8,0 N | 4,2 cm | +3,2° : tourne sous son seul poids |
+| A' | port | 10,4 / 11,5 N | 4,2 cm | +5,3° |
+| A' | 12 N vrais | 10,7 / 11,3 N | 4,3 cm | +2,8° |
+
+Dans le relevé, les paumes portent tout le contact (4 à 12 N) ; doigts et pouce
+valent 0 partout. Et huit doigts sont dits « hors limites » de l'URDF, jusqu'à
+-1,711 N·m pour ±1,4, même debout et sans contact.
+
+### 8.1 Pourquoi A et A' ne tiennent pas : une paume bombée, touchée au bord du carton
+
+Le maillage de la paume (unitree_ros) n'est pas plat : sa face est une **bande en
+relief de ~5 mm sur 3,2 cm** (x de 4,6 à 5,1 cm le long de la paume, z de -1,7 à
++1,5 cm), plate à 0,2 mm près dans sa longueur, avec derrière elle un plateau
+2 mm en retrait. Une paume « à plat » touche par cette bande, et nulle part
+ailleurs.
+
+- **A** : la face avant du carton passe à 4,6 cm le long de la paume (le pouce
+  derrière elle). La bande tombe donc sur l'arête avant du carton : la ligne des
+  mains est ~2 cm plus en arrière que prévu (à 6,6 cm, la paume est déjà 2 mm en
+  retrait), le couple du poids ~0,47 N·m au lieu de 0,38, et le carton pivote
+  sur son arête (vidéo : il pique du nez de ~19° au levage).
+- **A'** : la bande tombe sur l'arête du haut. Le carton pend comme un pendule et
+  tourne de 3 à 5° jusqu'à ramener son centre de gravité sous la ligne des mains :
+  ce qu'il fait sans rien autour de la normale des contacts pour le retenir.
+
+### 8.2 Le frottement de torsion dans PhysX (point 1)
+
+Les en-têtes du SDK PhysX 5.3.1 (`PxShape.h`, `PxSceneDesc.h` ; la version que
+SAPIEN embarque, lue sans l'exécuter) disent :
+
+- des points de contact à moins de `frictionCorrelationDistance` (**2,5 cm** par
+  défaut) les uns des autres sont fusionnés en **un seul point d'ancrage** du
+  frottement ;
+- `torsionalPatchRadius` et `minTorsionalPatchRadius` (0 par défaut) n'agissent que
+  sur un patch qui n'a **qu'un point d'ancrage**, et avec le solveur TGS ; le
+  premier en proportion de l'enfoncement (rien sans enfoncement), le second quel
+  qu'il soit. Le schéma Omniverse les expose : `physxCollision:torsionalPatchRadius`
+  et `physxCollision:minTorsionalPatchRadius` (`PhysxCollisionAPI`). Le dépôt ne
+  les réglait nulle part.
+
+L'hypothèse est donc juste pour un contact presque ponctuel (la bande de la paume
+Dex3-1, un bout de doigt) : sans rayon, il ne retient rien en rotation autour de
+sa normale. Elle ne l'est pas pour un contact plan : deux points d'ancrage
+éloignés retiennent, rayon ou pas. Le banc W8 le mesure ; j'ai voulu le vérifier
+d'abord ici, avec PhysX 5 sur processeur (SAPIEN, MIT), mais installer et
+exécuter ce paquet natif m'a été refusé dans cet environnement : la preuve est
+W8, sur GPU.
+
+**Le banc W8** (`sim/validation/test_isaac_w8_torsion.py`, `lancer_posture.sh
+--torsion`, sans robot, ~2 min simulées) : onze montages côte à côte, chacun le
+carton de T1 (0,5 kg, pesanteur coupée : la torsion seule) serré entre deux
+formes poussées de 10 N le long de sa largeur, sur une glissière, au frottement
+des bancs (μ 0,8) ; puis un couple croissant de 0,02 N·m/s autour de la normale
+des contacts, jusqu'au glissement (1°), dans les deux sens (l'essai de W7). Après
+le contrôle de l'outil (un carton libre, 0,005 N·m pendant 0,5 s, doit tourner de
+½ C t² / I à 15 % près) :
+
+| forme | rayon de torsion | attendu (deux contacts) |
+|---|---|---|
+| plaque 8 × 8 cm | 0, puis 3 mm | 0,49 N·m (pression uniforme) : un contact plan retient |
+| sphère 3 cm (un point) | 0 | rien |
+| sphère | 3 mm, puis 10 mm | μ N r par contact : 0,048 et 0,160 N·m |
+| sphère | 3 mm sur le carton seul | la règle de combinaison des deux formes |
+| paume Dex3-1 (maillage) | 0, puis 3 mm | rien, puis 0,048 N·m |
+| main caoutchouc (maillage) | 0, puis 0,5 mm | rien, puis 0,008 N·m |
+
+Il dit « HYPOTHÈSE CONFIRMÉE » si la sphère ne retient rien sans rayon (moins de
+0,02 N·m, l'inertie du carton sous la rampe en perd 0,005), retient avec 3 mm et
+plus de deux fois plus avec 10 mm ; le facteur de PhysX (couple mesuré sur
+μ N r) et la règle de combinaison ; et l'écrit dans `torsion_w8.json`, que W7 lit.
+
+### 8.3 Les rayons des mains : réalistes et prudents (point 1 b)
+
+Le couple qu'un contact retient autour de sa normale vaut μ N × le bras de levier
+moyen du frottement sur son patch (`banc_torsion.levier_moyen`) ; PhysX applique
+μ N r sur un patch à un point d'ancrage (le facteur, W8 le vérifie). On prend le
+**plus petit patch plausible** de chaque forme : la surface à 0,1 mm de son sommet
+(`ENFONCEMENT_M`), pression parabolique (fondation de Winkler, Johnson, *Contact
+Mechanics*, 1985), arrondi vers le bas.
+
+| forme | ce qui touche (maillages) | patch, levier | rayon pris |
+|---|---|---|---|
+| paume Dex3-1 | bande de 5 mm × 3,2 cm, plate à 0,2 mm | les 2 cm du milieu : 2,5 × 10 mm, **3,6 mm** | **3 mm** |
+| bouts des doigts et du pouce Dex3-1 | arrondis de ~9 et 13 mm | 1,3 × 1,6 mm, **0,8 mm** | **0,5 mm** |
+| main caoutchouc du G1 | bosse de ~4 × 6 mm au bout des doigts repliés (rayons ~2,6 mm), une arête de 5 cm 2 mm en retrait | Hertz sous 10 N, caoutchouc de 2 à 8 MPa : patch de 1,9 à 1,2 mm, **1,1 à 0,7 mm** | **0,5 mm** |
+
+**L'incertitude.** 0,1 mm d'enfoncement est une hypothèse, non mesurée : la
+raideur du carton ondulé dans son épaisseur n'est pas publiée pour ces cartons
+(l'essai d'écrasement à plat, ISO 3035 / TAPPI T 825, donne une résistance, pas
+une raideur) ; le caoutchouc du G1 et la peau des paumes Dex3-1 (sous laquelle
+sont ses capteurs de pression) ne sont pas caractérisés. Le vrai patch est plus
+grand : sur la bande de la paume, jusqu'à ~3 cm de long (levier ~5 mm) ; sur la
+main caoutchouc, si l'arête de 5 cm porte, jusqu'à ~8 mm. Ces rayons sont donc
+**un minimum**, jamais plus favorables que le vrai matériel.
+
+**Posés** sur les formes de collision des mains (`banc_torsion.regler_torsion`,
+`torsionalPatchRadius` à 0, `minTorsionalPatchRadius` au rayon), avant le départ
+de la physique : W7 (mains Dex3-1) ; T1 et le banc de posture (mains
+caoutchouc, `banc_prise.preparer_scene`). Divisés par le facteur de W8 s'il
+dépasse 1, jamais grossis ; si W8 trouve que PhysX prend le plus petit des deux
+rayons, W7 pose aussi celui de la paume sur le carton.
+
+**Ce qu'ils changent pour A et A'** : au plus μ N r = 0,8 × 10,7 × 0,003 =
+**0,026 N·m par main**, 0,05 pour les deux, contre 0,26 N·m demandés au-delà du
+poids. Aucune prise qui ne serre que par la paume ne passera : le bras de levier
+doit venir des doigts.
+
+### 8.4 Les §25 à §27 relus
+
+Voir docs/validation_port_carton.md, §29 : les valeurs de frottement en rotation
+des paumes caoutchouc venaient de PhysX sans rayon ; les conclusions tiennent.
+
+### 8.5 Pourquoi les doigts et le pouce ne touchent jamais (point 2)
+
+- **Les doigts** : à la pose ouverte de A et A' (`dex3.pose`, à 5 % de leur butée),
+  le bout de l'index et du majeur reste **4 à 5 mm en retrait** de la face de la
+  paume (7 à 13 mm doigts tendus ; maillages). La paume touche, eux non. Le §7.1
+  disait le contraire : c'était faux.
+- **Le pouce** : à 1 cm du carton par construction — derrière la face avant (A),
+  au-dessus du dessus (A'). Il ne pouvait toucher qu'après ~10° de rotation.
+- **Le relevé** n'en gardait que la composante normale aux flancs : un pouce qui
+  aurait touché la face avant ou le dessus y valait 0. W7 dit désormais la force
+  de chaque partie dans toutes les directions, les points de contact de chaque
+  paume et leur étendue (un seul point d'ancrage en deçà de 2,5 cm).
+- Le carton est bien là où il devait être (centre à 0,90 m, mains placées sur sa
+  pose).
+
+### 8.6 La prise C : un trépied du pouce, de l'index et du majeur
+
+| | C (`dex3.PRISES["C"]`) |
+|---|---|
+| pouce (gauche) | (-0,94 ; 0,16 ; 1,59) rad : son bout seul touche, le reste à 3 mm au moins |
+| index et majeur | au contact à (-0,675 ; -0,35) rad ; commandés (-0,78 ; -0,39) : la précharge, leurs bouts 6,4 mm au-delà du plan, ~2,5 N par bout au kp de 1,5 |
+| plan des contacts | **5,1 cm** au-delà de la face de la paume, qui ne touche pas |
+| bouts (repère de la paume) | pouce (2,0 ; 1,0) cm, index et majeur (14,0 ; ±2,8) cm |
+| centre, bras de levier moyen | (10,0 ; 0,3) cm, **5,9 cm** (la paume seule : 3 mm) |
+| sur le carton | centre du trépied au milieu en profondeur, 3 cm au-dessus du centre de gravité (pendule) ; pouce à 2 cm de la face avant, doigts à 6 cm de la face arrière |
+| atteignable | aux trois hauteurs du banc, marges aux butées ≥ 0,89 rad, paume face au flanc |
+| charge des doigts | pouce en appui dans sa longueur (0,007 N·m par N de contact) ; doigts 0,062 et 0,026 N·m/N sur leurs deux articulations |
+
+Estimation (μ 0,8, 10,7 N par main répartis sur les trois bouts, le poids pris par
+les bouts des doigts, rigides verticalement) : de l'ordre de **0,7 N·m** retenus
+par les deux mains, contre 0,26 demandés. Le pouce, lui, cède verticalement (kp
+1,5 : ~850 N/m au bout) : ~0,7° de rotation élastique attendue à 0,26 N·m. Le
+glissement reste jugé à 1° ; W7 dit en plus la rotation au couple du critère et
+ce qu'il en reste le couple revenu à 0 (une prise souple revient, une prise qui
+glisse non). Sur la vraie main, ce sont les bouts qui portent les réseaux de
+capteurs de pression (3 × 1 à chaque bout ; 33 capteurs en tout ; page Unitree
+Dex3-1) ; la charge par main, 0,25 kg, est sous les 500 g que le constructeur
+annonce pour une main seule (objet rond dur de 5 cm, paume vers le bas).
+
+### 8.7 Les couples des doigts au-delà de l'URDF (point 3)
+
+- **Cause** : W7 comparait aux limites de l'URDF les couples *estimés*, ceux de
+  `BruitCouples`, réglé pour les moteurs du corps (biais ±0,5 N·m, écart type
+  0,3), sur des doigts de 1,4 N·m. Sur un couple vrai nul, 12 000 lectures
+  (autant que W7 en fait) en lisent 27 articulations sur 43 au-delà de 1,4 N·m,
+  jusqu'à **1,71** (`test_garde_doigts_mesure`) ; W7 : jusqu'à 1,711. W6, qui lit
+  les couples de la physique sans bruit, n'en a relevé que **0,025 N·m** au plus,
+  en marchant, en fermant et en ouvrant les mains.
+- **Mais il y avait un vrai trou.** Dans le pont Isaac Sim, le garde-fou compare
+  chaque consigne à la précédente acceptée (0,035 rad), pas à la position mesurée :
+  un doigt bloqué par un objet peut être commandé toujours plus loin ; à kp 1,5,
+  la rampe de -1,5 rad passait entière, 2,25 N·m de PD. Et l'effort maximal des
+  entraînements des doigts n'était pas réglé par nous.
+- **Corrigé** :
+  - l'effort maximal de chaque entraînement des doigts ramené à celui de l'URDF
+    (1,4 N·m ; 2,45 pour la rotation du pouce), jamais relevé, avant le départ de
+    la physique, et dit au journal (`IsaacSimBridge._borner_doigts`) : le moteur
+    réel sature aussi ;
+  - **un second JointSafetyGuard par doigt**, face à la position MESURÉE, à
+    `position_delta_max = torque_max / kp` (0,93 rad ; 1,63 pour le pouce) :
+    le couple du PD, kp × écart, n'atteint jamais 1,4 N·m, comme sur le vrai
+    robot (`G1DDSActuator`). Il s'ajoute au premier, qui reste inchangé
+    (`G1SimulatedActuator.brancher_mesure`, branché par le pont sur les 14
+    doigts) ; une mesure illisible refuse la commande ;
+  - W7 juge les limites sur les couples vrais (`IsaacSimBridge.couples_vrais`),
+    et relève les deux (vrai, estimé) ; le bruit reste pour ce que lit l'OS (il ne
+    lit pas encore les couples des doigts).
+- Pour le vrai robot : un pilote Dex3 (DDS) devra borner de même chaque consigne
+  face à la position mesurée du moteur, au kp qu'il commande.
+
+### 8.8 W7 à relancer, et ce qu'il dira
+
+```
+bash ~/AXIS-OS/deploy/machine_gpu/lancer_posture.sh --torsion
+bash ~/AXIS-OS/deploy/machine_gpu/lancer_posture.sh --mains dex3 --prise
+```
+
+W8 d'abord (W7 lit son facteur et sa règle). W7 mesure A, A' et C, avec la torsion
+réaliste, au même critère : au moins 2 × 0,13 N·m retenus au-delà du poids, au
+serrage du port ; la plus grande marge si plusieurs passent ; aucune : rapport
+chiffré avant B. Le journal dit en plus, pour chaque prise et chaque serrage, qui
+touche (paume, doigts, pouce ; normal et total), les points de contact des paumes,
+la rotation pendant le levage, et à 0,26 N·m.
+
+### 8.9 Vérifié sans GPU
+
+`test/test_banc_torsion.py` (le levier sur un patch, les rayons sous le modèle
+du plus petit patch, les cas, la théorie, l'outil, la lecture de W8, les
+maillages, W8 et son lancement, les rayons posés avant la physique) ;
+`test/test_prise_dex3_c.py` (C : poses, géométrie par la cinématique de l'URDF
+et les bouts relevés sur les maillages, atteignable, ses consignes jamais
+refusées par les deux garde-fous, la rotation au critère, W7) ;
+`test/test_garde_doigts_mesure.py` (la cause, le second garde-fou, le pont, W6 et
+W7). Aucun test existant modifié.
+
+### 8.10 Ce qui reste incertain
+
+- L'enfoncement de 0,1 mm et les matériaux (§8.3) : les rayons sont un minimum.
+- L'enveloppe convexe des paumes dans PhysX (64 sommets au plus par défaut) peut
+  lisser la bande de la paume : W7 dit l'approximation et la limite de sommets
+  qu'il trouve, W8 la reproduit avec les réglages par défaut.
+- Le kp des doigts (1,5, celui de l'exemple du SDK) : plus raide, C céderait moins.
+- Le frottement réel des bouts de doigts sur le carton : 0,8, celui que l'OS suppose.

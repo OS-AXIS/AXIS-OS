@@ -3703,3 +3703,49 @@ toute prise), VLAService, les plafonds de couple, le facteur 2, μ 0,8, la
 marge jugée base arrêtée, la détection de rotation, « pas de prise à
 l'aveugle », le refus de calibration hors de [0,85 ; 1,15], le poids qui
 chute ; aucun test existant modifié.
+
+## 29. Les §25 à §27 relus après l'essai W7 du 9 décembre 2026 : la torsion des contacts dans PhysX
+
+L'essai W7 du 9 décembre (docs/validation_dex3.md, §8) a montré que PhysX ne
+retient rien en rotation autour de la normale d'un contact à un seul point
+d'ancrage (moins de 2,5 cm d'étendue) tant que `physxCollision:torsionalPatchRadius`
+et `minTorsionalPatchRadius` valent 0 — et le dépôt ne les réglait nulle part. Les
+§25 à §27 reposaient sur des frottements en rotation mesurés dans Isaac.
+
+**Ce qui venait du simulateur** :
+- le frottement en rotation des paumes caoutchouc : 0,006 N·m par newton de
+  serrage vrai (§25.2, `RAYON_CONTACT_T1_M` 5,6 mm), 0,0085 par newton lu par l'OS
+  (§25.3, `rayon_contact_port_m` 6,4 mm) : ce que PhysX donnait pour l'enveloppe
+  convexe de ces mains, sans rayon de torsion, pas un patch de contact modélisé ;
+- ce qui en découle : « 18 N par main » (§25.3), « il faudrait 20 N » (§27), et le
+  « trois fois optimiste » de `rayon_contact_main_m` (CHANGELOG).
+
+**Ce qui reste vrai** :
+- le mécanisme (le carton tenu en pendule, poussé à chaque pas) et la poussée
+  d'un pas, ~0,13 N·m à 0,15 m/s : ils viennent des accélérations du bassin
+  mesurées et de la géométrie, pas du frottement des contacts ;
+- **la conclusion du §27.2**, a fortiori. La main caoutchouc touche par une bosse
+  au bout de ses doigts repliés (~4 × 6 mm à 1 mm de son sommet ; maillage) :
+  sous 10 N, un caoutchouc de 2 à 8 MPa l'aplatit sur 1,2 à 1,9 mm de rayon
+  (Hertz), soit 0,0011 à 0,0018 N·m par newton pour les deux mains ; si l'arête de
+  5 cm, 2 mm en retrait, porte aussi, jusqu'à ~0,008. La valeur d'Isaac, 0,006,
+  est dans cette fourchette, vers le haut. Retenir la poussée d'un pas et le
+  couple du poids demanderait donc **au moins** les ~20 N par main du §27, et
+  jusqu'à cinq fois plus : bien au-delà des 10,7 N que les plafonds des bras
+  permettent ;
+- `rayon_contact_main_m` (2 cm) : dans la convention de l'OS (2 × ⅔ μ N r), le
+  rayon réaliste vaut 1,1 à 1,7 mm (la bosse) à ~7,5 mm (l'arête) : **3 à 18 fois
+  optimiste**. Le point ouvert du CHANGELOG tient, plus fort ;
+- les redressements (§23.3, §25.4) : la détection de la rotation et le geste n'en
+  dépendent pas. Inchangés.
+
+**Le robot simulé** : `contacts_t1` (5,6 mm, amortissement 0,25 N·m·s/rad)
+reproduit les essais GPU des 5 et 8 décembre, ce que vérifient leurs rejeux. Il
+reste tel quel : c'est le modèle de ces essais, et le recaler sur une estimation
+casserait cette fidélité pour rien. **Rien n'y change aujourd'hui.** Désormais,
+T1 et le banc de posture posent le rayon de torsion minimal des mains
+caoutchouc (0,5 mm ; docs/validation_dex3.md, §8.3) : si W8 montre que leur
+contact n'a qu'un point d'ancrage, cela ajoute au plus 0,8 × 10,7 × 0,0005 =
+0,004 N·m par main (+0,0008 N·m par newton, ~13 %) à ce qu'Isaac donnait ; sinon,
+rien. Le prochain essai T1 le dira, et c'est sur lui, comme toujours sur des
+mesures GPU, que `contacts_t1` sera recalé s'il le faut.
