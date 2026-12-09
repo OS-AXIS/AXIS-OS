@@ -14,6 +14,16 @@
 #                                        son journal, récupère ses résultats
 #   bash lancer_posture.sh --recuperer   suit et récupère seulement (le banc
 #                                        tourne déjà, ou vient de finir)
+#   --mains paumes (défaut) | dex3       les mains du robot : paumes
+#                                        caoutchouc, le banc ci-dessus,
+#                                        inchangé ; dex3 : le banc W6
+#                                        (test_isaac_w6_dex3_posture.py), le
+#                                        G1 avec mains Dex3-1 debout, 4 m de
+#                                        marche, mains ouvertes puis fermées à
+#                                        vide, tout hors limites journalisé
+#                                        (docs/validation_dex3.md) ; résultats
+#                                        dex3_posture_AAAAMMJJ_HHMM.log et .csv,
+#                                        dex3_posture.mp4
 #
 # Résultats dans ~/videos : posture_AAAAMMJJ_HHMM.log (journal, verdict
 # « BANC DE POSTURE : PASSÉ » ou « ÉCHOUÉ » et ses raisons),
@@ -23,7 +33,22 @@
 set -euo pipefail
 CONTENEUR="isim-isaac-sim-1"
 V=/isaac-sim/videos
-if [ "${1:-}" != "--recuperer" ]; then
+MAINS="paumes"; RECUPERER=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --mains) MAINS="${2:-}"; if [ $# -ge 2 ]; then shift 2; else shift; fi ;;
+    --recuperer) RECUPERER=1; shift ;;
+    *) echo "Option inconnue : $1 (--mains paumes|dex3, --recuperer)"; exit 1 ;;
+  esac
+done
+case "$MAINS" in
+  paumes) TEST=test_isaac_w5_gr00t_posture.py; NOM=posture
+          LOG=posture.log; FINI=posture.fini; CSV=posture.csv; MP4=posture.mp4 ;;
+  dex3)   TEST=test_isaac_w6_dex3_posture.py; NOM=dex3_posture
+          LOG=dex3_posture.log; FINI=dex3_posture.fini; CSV=dex3_posture.csv; MP4=dex3_posture.mp4 ;;
+  *) echo "Mains inconnues : « $MAINS » (paumes ou dex3)"; exit 1 ;;
+esac
+if [ -z "$RECUPERER" ]; then
   # Anciens tests encore en cours : arrêtés d'abord (voir lancer_t1.sh).
   if sudo docker exec "$CONTENEUR" pgrep -f test_isaac_ >/dev/null 2>&1; then
     echo "Arrêt des anciens tests encore en cours dans le conteneur…"
@@ -42,30 +67,30 @@ if [ "${1:-}" != "--recuperer" ]; then
     fi
   fi
   bash "$HOME/AXIS-OS/deploy/machine_gpu/copier_code.sh"
-  sudo docker exec "$CONTENEUR" rm -f "$V/posture.log" "$V/posture.fini" "$V/posture.csv"
+  sudo docker exec "$CONTENEUR" rm -f "$V/$LOG" "$V/$FINI" "$V/$CSV"
   # Détaché (docker exec -d) : une connexion SSH coupée n'arrête pas le banc.
   sudo docker exec -d "$CONTENEUR" bash -c "mkdir -p $V && /isaac-sim/python.sh -u \
-    /isaac-sim/axis_os/test_isaac_w5_gr00t_posture.py > $V/posture.log 2>&1; touch $V/posture.fini"
+    /isaac-sim/axis_os/$TEST > $V/$LOG 2>&1; touch $V/$FINI"
   echo "Banc lancé en arrière-plan (il continue même si tu te déconnectes)."
   sleep 3
 fi
 # Suivi du journal jusqu'à la fin du banc (comme suivre_t1.sh) ; Ctrl+C coupe
 # l'affichage, pas le banc : reprendre avec --recuperer.
 sudo docker exec "$CONTENEUR" bash -c "
-  until [ -f $V/posture.fini ]; do sleep 2; done &
-  tail -n +1 -f --pid=\$! $V/posture.log" \
+  until [ -f $V/$FINI ]; do sleep 2; done &
+  tail -n +1 -f --pid=\$! $V/$LOG" \
   | grep --line-buffered -v -e "ext:" -e "Warning" -e "cudainterop" || true
 mkdir -p "$HOME/videos"
 H=$(date +%Y%m%d_%H%M)
-sudo docker cp "$CONTENEUR:$V/posture.log" "$HOME/videos/posture_$H.log" 2>/dev/null \
-  && echo "Journal : $HOME/videos/posture_$H.log"
-if sudo docker exec "$CONTENEUR" test -f "$V/posture.fini"; then
-  sudo docker cp "$CONTENEUR:$V/posture.csv" "$HOME/videos/posture_$H.csv" 2>/dev/null \
-    && echo "Relevé par palier : $HOME/videos/posture_$H.csv"
-  sudo docker cp "$CONTENEUR:$V/posture.mp4" "$HOME/videos/" 2>/dev/null \
-    && echo "Vidéo : $HOME/videos/posture.mp4"
+sudo docker cp "$CONTENEUR:$V/$LOG" "$HOME/videos/${NOM}_$H.log" 2>/dev/null \
+  && echo "Journal : $HOME/videos/${NOM}_$H.log"
+if sudo docker exec "$CONTENEUR" test -f "$V/$FINI"; then
+  sudo docker cp "$CONTENEUR:$V/$CSV" "$HOME/videos/${NOM}_$H.csv" 2>/dev/null \
+    && echo "Relevé : $HOME/videos/${NOM}_$H.csv"
+  sudo docker cp "$CONTENEUR:$V/$MP4" "$HOME/videos/" 2>/dev/null \
+    && echo "Vidéo : $HOME/videos/$MP4"
   echo "--- bilan ---"
-  sed -n '/RÉSULTATS POSTURE/,/Résultats :/p' "$HOME/videos/posture_$H.log" 2>/dev/null
+  sed -n '/RÉSULTATS /,/Résultats :/p' "$HOME/videos/${NOM}_$H.log" 2>/dev/null
 else
-  echo "Le banc tourne encore. Reprendre : bash ~/AXIS-OS/deploy/machine_gpu/lancer_posture.sh --recuperer"
+  echo "Le banc tourne encore. Reprendre : bash ~/AXIS-OS/deploy/machine_gpu/lancer_posture.sh --mains $MAINS --recuperer"
 fi

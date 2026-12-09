@@ -112,6 +112,42 @@ def preparer_scene(world, stage, avant_reset: Optional[Callable[[], None]] = Non
     world.reset()
 
 
+def tables_t1(world) -> List[str]:
+    """Les tables et étagères de la scène T1 (scene_demo), posées comme le banc
+    T1 les pose (plateau fin, pied en retrait : les cuisses du robot passent
+    dessous), pour un banc qui marche dans la scène T1 sans en être (W6, mains
+    Dex3-1). Avant world.reset(). Rend ce qu'il en dit au journal."""
+    # shortcut: copie des tables de test_isaac_t1_tri_usine.py ; les réunir quand
+    # T1 prendra les mains Dex3-1 (étape 3, docs/validation_dex3.md).
+    import numpy as np
+    from isaacsim.core.api.objects import FixedCuboid
+    from axis_os.apps.tri_colis import scene_demo as sd
+    gris, gris_f = np.array([0.45, 0.45, 0.50]), np.array([0.35, 0.35, 0.40])
+
+    def table(nom, r, recul_pied=0.25):
+        world.scene.add(FixedCuboid(
+            prim_path=f"/World/{nom}_plateau", name=f"{nom}_plateau",
+            position=np.array([(r.xmin + r.xmax) / 2, (r.ymin + r.ymax) / 2, sd.PLATEAU - 0.02]),
+            size=1.0, scale=np.array([r.xmax - r.xmin, r.ymax - r.ymin, 0.04]), color=gris))
+        y0 = r.ymin + recul_pied
+        world.scene.add(FixedCuboid(
+            prim_path=f"/World/{nom}_pied", name=f"{nom}_pied",
+            position=np.array([(r.xmin + r.xmax) / 2, (y0 + r.ymax) / 2, (sd.PLATEAU - 0.04) / 2]),
+            size=1.0, scale=np.array([(r.xmax - r.xmin) * 0.8, r.ymax - y0, sd.PLATEAU - 0.04]),
+            color=gris_f))
+
+    table("prise", sd.TABLE_PRISE)
+    for n, r in sd.TABLES_DEPOSE.items():
+        table(f"poste_{n}", r)
+    for i, e in enumerate(sd.ETAGERES):
+        world.scene.add(FixedCuboid(
+            prim_path=f"/World/etagere_{i}", name=f"etagere_{i}",
+            position=np.array([(e.xmin + e.xmax) / 2, (e.ymin + e.ymax) / 2, 0.9]),
+            size=1.0, scale=np.array([e.xmax - e.xmin, e.ymax - e.ymin, 1.8]),
+            color=np.array([0.30, 0.32, 0.38])))
+    return [f"scène T1 : {1 + len(sd.TABLES_DEPOSE)} tables, {len(sd.ETAGERES)} étagères"]
+
+
 def demarrer_services(services, journal: Callable[[str], None] = print) -> None:
     """Démarre les services de l'OS du banc (locomotion, manipulation,
     perception…), dans l'ordre donné, et le dit au journal : un banc qui
