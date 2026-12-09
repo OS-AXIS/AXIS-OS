@@ -61,20 +61,26 @@ PAUME_X_M, PAUME_Z_M = 0.0867, 0.0439
 
 @dataclass(frozen=True)
 class PriseDex3:
-    """Une façon de serrer un carton entre les paumes.
+    """Une façon de serrer un carton entre les mains.
     `contact_m` : (x, z) du centre de la paume en contact, repère de la paume
     (ChaineBras.bout_m, bout_z_m) ; `pouce` : pouce 0, 1 et 2 de la main gauche
     (la droite en miroir, miroir()) ; `face_avant_m` : où la face du carton côté
     robot passe le long de la paume (A : le pouce derrière elle ; None : la
     paume centrée sur le carton en profondeur) ; `degagement_m` : de combien
     l'axe de la paume passe au-dessus du dessus du carton (A' : le pouce
-    au-dessus ; None : la paume plus bas, sur le flanc)."""
+    au-dessus ; None : la paume plus bas, sur le flanc).
+    `doigts` : index 0 et 1, majeur 0 et 1 de la main gauche, commandés (None :
+    la pose ouverte) ; `saillie_m` : le plan de contact au-delà de la face de la
+    paume (0 : la paume touche ; C : les bouts des doigts et du pouce) ; avec
+    une saillie, `contact_m` est le centre des contacts dans ce plan."""
     nom: str
     contact_m: Tuple[float, float]
     pouce: Tuple[float, float, float]
     face_avant_m: Optional[float]
     degagement_m: Optional[float]
     texte: str
+    doigts: Optional[Tuple[float, float, float, float]] = None
+    saillie_m: float = 0.0
 
 
 # A : le pouce tourné vers l'intérieur derrière l'arête côté robot ; tout le
@@ -89,6 +95,18 @@ PRISES = {
     "A'": PriseDex3("A'", (round(PAUME_X_M / 2, 4), round(-(PAUME_Z_M + 0.025) / 2, 4)),
                     (-0.94, 0.90, 0.80), None, 0.025,
                     "paume à plat sur le haut du flanc, pouce au-dessus de l'arête du haut"),
+    # C : un trépied sur le flanc, la paume à 5,1 cm de lui (maillages,
+    # docs/validation_dex3.md §8) : le bout du pouce (0,020 ; 0,010), ceux de
+    # l'index et du majeur (0,140 ; ±0,028), seuls dans un même plan à 5,1 cm de
+    # la face de la paume ; le reste du pouce à 3 mm au moins, les phalanges 0
+    # aussi. Le frottement retient la rotation au bout de leurs bras de levier
+    # (6 cm en moyenne autour du centre), pas par une paume presque ponctuelle.
+    # Doigts au contact à (-0,675 ; -0,35) rad, commandés 0,10 et 0,04 rad plus
+    # fléchis : la précharge, ~2,5 N par bout au kp de KP (0,062 et 0,026 N·m
+    # par N de contact sur leurs deux articulations).
+    "C": PriseDex3("C", (0.100, 0.002), (-0.94, 0.16, 1.59), None, None,
+                   "trépied : bouts du pouce, de l'index et du majeur sur le flanc, paume à 5,1 cm",
+                   doigts=(-0.78, -0.39, -0.78, -0.39), saillie_m=0.051),
 }
 
 
@@ -104,12 +122,16 @@ def miroir(cote: str, angles_gauche: Mapping[str, float]) -> Dict[str, float]:
 
 def pose_prise(prise: PriseDex3, limites: Mapping[str, Tuple[float, float]]) -> Dict[str, float]:
     """Les 14 doigts pour serrer selon `prise` : le pouce à sa pose, index et
-    majeur à la pose ouverte (pose(limites, 0) : tendus, à MARGE de leur butée,
-    leur bout alors au ras de la face de la paume) ; chaque angle ramené dans
-    ses limites à MARGE près."""
+    majeur à `prise.doigts`, sinon à la pose ouverte (pose(limites, 0) :
+    tendus, à MARGE de leur butée ; leur bout reste alors 4 à 5 mm en retrait
+    de la face de la paume, maillages : ils ne touchent pas un flanc que la
+    paume touche) ; chaque angle ramené dans ses limites à MARGE près."""
     angles = pose(limites, 0.0)
     for cote in COTES:
         angles.update(miroir(cote, dict(zip(("thumb_0", "thumb_1", "thumb_2"), prise.pouce))))
+        if prise.doigts is not None:
+            angles.update(miroir(cote, dict(zip(("index_0", "index_1", "middle_0", "middle_1"),
+                                                prise.doigts))))
     sortie = {}
     for j, v in angles.items():
         bas, haut = limites[j]

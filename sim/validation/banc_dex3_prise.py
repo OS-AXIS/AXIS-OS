@@ -37,6 +37,11 @@ SERRAGE_VRAI_N = 12.0
 # Prise A : le centre de la paume en contact, au-dessus du centre de gravité
 # (la paume entière sur le flanc : de 0,6 à 9,4 cm au-dessus de lui).
 HAUT_A_M = 0.05
+# Prise C : le centre du trépied au milieu du carton en profondeur, 3 cm
+# au-dessus de son centre de gravité (tenu en pendule) : le bout du pouce à
+# 2 cm de la face avant, ceux des doigts à 6 cm de la face arrière et 4,4 cm
+# sous le dessus (le majeur à mi-hauteur).
+HAUT_C_M = 0.03
 # Essai de couple : rampe, plafond, glissement (rotation du carton par rapport
 # aux mains) ; levage avant l'essai.
 RAMPE_NM_S = 0.10
@@ -58,7 +63,18 @@ COLONNES = ["t_s", "prise", "niveau", "phase", "couple_nm", "rotation_rel_deg", 
             "force_vraie_g_n", "force_vraie_d_n", "force_lue_g_n", "force_lue_d_n",
             "paume_g_n", "doigts_g_n", "pouce_g_n", "paume_d_n", "doigts_d_n", "pouce_d_n",
             "enfoncement_g_m", "enfoncement_d_m", "reserve_plafonds_nm", "carton_z_m",
-            "refus_garde_fou"]
+            "refus_garde_fou",
+            # Depuis l'essai du 9/12 (docs/validation_dex3.md §8) : la force de
+            # chaque partie dans toutes les directions (les colonnes d'avant n'en
+            # gardent que la composante normale aux flancs : un pouce qui
+            # touche la face avant ou le dessus y valait 0) ; les points de
+            # contact de chaque paume et leur étendue (un seul point
+            # d'ancrage du frottement en deçà de 2,5 cm) ; le couple des
+            # doigts, vrai (physique) et estimé (celui que lirait l'OS).
+            "paume_g_tot_n", "doigts_g_tot_n", "pouce_g_tot_n",
+            "paume_d_tot_n", "doigts_d_tot_n", "pouce_d_tot_n",
+            "points_paume_g", "points_paume_d", "etendue_paume_g_m", "etendue_paume_d_m",
+            "couple_doigts_max_nm", "couple_doigts_estime_max_nm"]
 
 
 def niveaux_serrage(r: ReglagesPrise, masse_kg: float = MASSE_KG) -> List[Tuple[str, str, float]]:
@@ -84,23 +100,27 @@ def cibles_contact(prise: PriseDex3, centre: np.ndarray, axes: np.ndarray,
     """Où va chaque main (repère du bassin) : {cote : (point de contact,
     normale de la paume vers le carton, direction des doigts)}. `centre` : le
     centre du carton ; `axes` : ses axes en colonnes (x sa profondeur, loin du
-    robot ; y sa largeur, vers la gauche ; z en haut) ; `ecart_m` : la face de
-    la paume à cette distance du flanc (négatif : enfoncée, le serrage).
+    robot ; y sa largeur, vers la gauche ; z en haut) ; `ecart_m` : le plan de
+    contact de la prise (la face de la paume, ou prise.saillie_m au-delà) à
+    cette distance du flanc (négatif : enfoncé, le serrage).
     A : le centre de la paume en contact HAUT_A_M au-dessus du centre de
     gravité, la face avant du carton à prise.face_avant_m le long de la paume
     (le pouce derrière elle). A' : la paume centrée sur le carton en
     profondeur, son axe prise.degagement_m au-dessus du dessus (le pouce
-    au-dessus)."""
+    au-dessus). C : le centre du trépied au milieu du carton en profondeur,
+    HAUT_C_M au-dessus de son centre de gravité."""
     p, l, h = dims
     ex, ey, ez = (np.asarray(axes, dtype=float)[:, k] for k in range(3))
     cx, cz = prise.contact_m
     if prise.face_avant_m is not None:
         avance, haut = -p / 2.0 + (cx - prise.face_avant_m), HAUT_A_M
-    else:
+    elif prise.degagement_m is not None:
         avance, haut = 0.0, h / 2.0 + prise.degagement_m + cz
+    else:
+        avance, haut = 0.0, HAUT_C_M
     sortie = {}
     for cote, signe in (("left", 1.0), ("right", -1.0)):
-        cote_y = signe * (l / 2.0 + DEMI_PAUME_M + ecart_m)
+        cote_y = signe * (l / 2.0 + DEMI_PAUME_M + prise.saillie_m + ecart_m)
         point = np.asarray(centre, dtype=float) + avance * ex + cote_y * ey + haut * ez
         sortie[cote] = (point, -signe * ey, ex)
     return sortie
@@ -174,19 +194,26 @@ class EssaiCouple:
     `couple_max` ; puis ramené à 0 en `retour_s`, laissé `repos_s`, et de même
     dans l'autre sens. pas(t, rotation) rend le couple à appliquer (signé) ;
     `glissements` : {+1, -1 : couple au glissement, None s'il a tenu jusqu'à
-    couple_max} ; `rotations` : rotation relative à la fin de chaque sens."""
+    couple_max} ; `rotations` : rotation relative à la fin de chaque sens ;
+    `au_repere` : la rotation quand le couple passe `couple_repere` (le
+    critère, 2 poussées de pas) ; `residus` : ce qu'il en reste une fois le
+    couple revenu à 0 (une prise souple tourne puis revient ; une prise qui
+    glisse garde sa rotation). Le glissement reste jugé à `seuil_deg`."""
 
     def __init__(self, rampe_nm_s: float = RAMPE_NM_S, couple_max: float = COUPLE_MAX_NM,
                  seuil_deg: float = GLISSEMENT_DEG, retour_s: float = RETOUR_S,
-                 repos_s: float = REPOS_S):
+                 repos_s: float = REPOS_S, couple_repere: float = CRITERE * POUSSEE_PAS_NM):
         self.rampe, self.couple_max = rampe_nm_s, couple_max
         self.seuil = math.radians(seuil_deg)
         self.retour_s, self.repos_s = retour_s, repos_s
+        self.couple_repere = couple_repere
         self.sens, self.phase = 1, "repos"
         self.couple, self._t, self._t_phase, self._ref = 0.0, None, None, None
         self._depart_retour = 0.0
         self.glissements: Dict[int, Optional[float]] = {}
         self.rotations: Dict[int, float] = {}
+        self.au_repere: Dict[int, float] = {}
+        self.residus: Dict[int, float] = {}
 
     @property
     def fini(self) -> bool:
@@ -202,6 +229,8 @@ class EssaiCouple:
                 self.phase, self._t_phase, self._ref = "monte", t, rotation_rel
             return 0.0
         if self.phase == "monte":
+            if self.couple >= self.couple_repere and self.sens not in self.au_repere:
+                self.au_repere[self.sens] = rotation_rel - self._ref
             if abs(rotation_rel - self._ref) > self.seuil:
                 self.glissements[self.sens] = self.couple
                 self._vers_retour(t, rotation_rel)
@@ -215,6 +244,7 @@ class EssaiCouple:
             part = min(1.0, (t - self._t_phase) / max(1e-9, self.retour_s))
             self.couple = self._depart_retour * (1.0 - part)
             if part >= 1.0:
+                self.residus[self.sens] = rotation_rel - self._ref
                 if self.sens == 1:
                     self.sens, self.phase, self._t_phase = -1, "repos", t
                 else:

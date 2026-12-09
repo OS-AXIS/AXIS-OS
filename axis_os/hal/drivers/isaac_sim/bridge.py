@@ -385,6 +385,11 @@ class IsaacSimBridge:
                   "d'Isaac Sim testée, l'articulation risque d'être "
                   "introuvable au world.reset() suivant.")
 
+        # Mains Dex3-1 : l'effort de chaque entraînement des doigts borné à
+        # celui de l'URDF, avant le départ de la physique (_borner_doigts).
+        if self._variante == "29dof_dex3":
+            print(f"[bridge] {self._borner_doigts(stage)}")
+
         # Placement dans la scène USD, avant que la physique ne démarre.
         #
         # Pourquoi une hauteur d'apparition calculée, et non supposée :
@@ -503,6 +508,44 @@ class IsaacSimBridge:
         print(f"[bridge] {len(self._joint_index)}/{len(self._joint_defs)} joints "
               f"mappés avec Isaac Sim ({self._variante}).")
         self._choisir_source_couples(len(dof_names))
+
+    def _borner_doigts(self, stage) -> str:
+        """L'effort maximal de l'entraînement de chaque doigt Dex3-1 (USD :
+        drive:angular:physics:maxForce, N·m) ramené à celui de l'URDF
+        (torque_max : 1,4 N·m, 2,45 pour la rotation du pouce), comme le moteur
+        réel qui sature : jamais plus haut que ce qu'a posé l'importateur. Essai
+        W7 du 9 décembre 2026 : des couples des doigts au-delà de 1,4 N·m
+        (docs/validation_dex3.md §8). AVANT le départ de la physique. Rend ce
+        qu'il en dit au journal."""
+        from pxr import UsdPhysics
+        from axis_os.hal.drivers.unitree_g1 import dex3
+        limites = {j.joint_id: j.limits.torque_max for j in self._joint_defs}
+        doigts = set(dex3.articulations())
+        avant, poses = {}, 0
+        for prim in stage.Traverse():
+            nom = prim.GetName()
+            if nom not in doigts or "/World/g1" not in str(prim.GetPath()):
+                continue
+            api = UsdPhysics.DriveAPI.Apply(prim, "angular")
+            attr = api.GetMaxForceAttr()
+            v = attr.Get() if attr and attr.HasAuthoredValue() else None
+            avant[nom] = v
+            borne = limites[nom] if v is None or not (0.0 < float(v) < float("inf")) \
+                else min(float(v), limites[nom])
+            api.CreateMaxForceAttr().Set(float(borne))
+            poses += 1
+        manquent = sorted(doigts - set(avant))
+        vus = sorted({"non posé" if v is None else f"{float(v):g}" for v in avant.values()})
+        return (f"doigts Dex3-1 : effort max de {poses} entraînement(s) ramené à celui de l'URDF "
+                f"(1,4 N·m ; 2,45 pour la rotation du pouce) ; l'importateur avait posé : "
+                f"{', '.join(vus) or 'rien'}" + (f" ; INTROUVABLES : {manquent}" if manquent else ""))
+
+    def couples_vrais(self):
+        """Couples de toutes les articulations tels que la physique les
+        applique (source choisie au setup), SANS les erreurs d'estimation de
+        bruit_couples : ce qu'il faut comparer aux limites de l'URDF. None
+        s'ils ne se lisent pas."""
+        return self._lire_couples() if self._lire_couples is not None else None
 
     def _choisir_source_couples(self, n: int) -> None:
         """Choisit la lecture des couples (source_couples), l'articulation
@@ -952,10 +995,50 @@ class IsaacSimBridge:
         qu'elle accepte (HALStatus.OK) sont transmises à Isaac Sim."""
         hal = UnitreeG1HAL(backend="sim", variante=self._variante)
         bridge = self
+        # Mains Dex3-1 : le garde-fou de chaque doigt voit aussi la position
+        # MESURÉE dans Isaac Sim (G1SimulatedActuator.brancher_mesure), lue une
+        # fois par envoi ; branché à l'initialisation du HAL, qui crée les
+        # actionneurs.
+        mesure = {"q": None, "v": None}
+        if self._variante == "29dof_dex3":
+            from axis_os.hal.drivers.unitree_g1 import dex3
+            original_init = hal.initialize_all
+
+            def initialize_et_brancher():
+                statut = original_init()
+                if statut == HALStatus.OK:
+                    for j in dex3.articulations():
+                        i = bridge._joint_index[j]
+                        hal.get_actuator(j).brancher_mesure(
+                            lambda i=i: (float(mesure["q"][i]), float(mesure["v"][i])), dex3.KP)
+                    print(f"[bridge] doigts Dex3-1 : garde-fou aussi face à la position mesurée "
+                          f"(écart ≤ couple max / kp, kp {dex3.KP:g}) : {len(dex3.articulations())} "
+                          f"doigts")
+                return statut
+
+            hal.initialize_all = initialize_et_brancher  # type: ignore[method-assign]
 
         original_send = hal.send_joint_commands
 
+        def lire_mesures():
+            """Positions et vitesses mesurées, pour le garde-fou des doigts :
+            l'instantané de la pompe en multi-thread, sinon Isaac Sim (thread
+            principal)."""
+            if bridge._pump is not None and bridge._pump.is_running():
+                snap = bridge._pump.snapshot()
+                n = len(bridge._joint_index)
+                q, v = [float("nan")] * n, [float("nan")] * n
+                for j, i in bridge._joint_index.items():
+                    if j in snap:
+                        q[i], v[i] = snap[j][0], snap[j][1]
+                mesure["q"], mesure["v"] = q, v
+            else:
+                mesure["q"] = bridge._robot.get_joint_positions()
+                mesure["v"] = bridge._robot.get_joint_velocities()
+
         def send_via_isaac(commands):
+            if bridge._variante == "29dof_dex3":
+                lire_mesures()
             statuses = original_send(commands)  # garde-fou et suivi AXIS-OS
             accepted = {jid: cmd for jid, cmd in commands.items()
                         if statuses.get(jid) == HALStatus.OK}

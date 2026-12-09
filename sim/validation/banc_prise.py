@@ -59,6 +59,23 @@ def mains_caoutchouc(stage, racine: str = "/World/g1") -> int:
     return n
 
 
+def torsion_caoutchouc(stage, racine: str = "/World/g1",
+                       resultat_w8: str = "/isaac-sim/videos/torsion_w8.json") -> str:
+    """Le rayon de torsion réaliste et prudent des mains caoutchouc
+    (banc_torsion.RAYONS_CAOUTCHOUC : 0,5 mm) sur leurs formes de collision,
+    ramené au facteur de PhysX que W8 a mesuré s'il a tourné : sans lui,
+    PhysX ne retient rien en torsion sur un contact à un seul point d'ancrage
+    (docs/validation_dex3.md §8). AVANT world.reset(). Rend ce qu'il en dit au
+    journal."""
+    import banc_torsion as T
+    facteur, regle, texte_w8 = T.lire_resultat(resultat_w8)
+    _, texte = T.regler_torsion(stage, racine, T.rayons_physx(T.RAYONS_CAOUTCHOUC, facteur))
+    if regle == "min":
+        texte_w8 += (" ; PhysX prend le plus petit des deux rayons : il faudrait le poser aussi "
+                     "sur les cartons (non fait ici)")
+    return f"mains caoutchouc, {texte} ; {texte_w8}"
+
+
 def profil_robot_banc(graine: int) -> Tuple[str, str]:
     """Profil du robot simulé des bancs (axis_os/services/profil_robot.py) :
     (chemin, identifiant). Ce qui distingue un robot du banc d'un autre, ce
@@ -105,6 +122,7 @@ def preparer_scene(world, stage, avant_reset: Optional[Callable[[], None]] = Non
     invalidated »)."""
     n = mains_caoutchouc(stage)
     journal(f"mains caoutchouc : {n} prim(s) lié(s)")
+    journal(torsion_caoutchouc(stage))
     for ligne in eclairer(stage):
         journal(ligne)
     if avant_reset is not None:
