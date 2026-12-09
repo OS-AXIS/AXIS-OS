@@ -20,6 +20,10 @@ sudo docker cp "$DEPOT/axis_os" "$CONTENEUR:/isaac-sim/"
 # axis_os/hal/drivers/unitree_g1/urdf/deriver_mains_collision.py).
 sudo docker cp "$DEPOT/axis_os/hal/drivers/unitree_g1/urdf/g1_29dof_rev_1_0_mains_collision.urdf" \
   "$CONTENEUR:/isaac-sim/"
+# URDF officiel du G1 avec mains Dex3-1 (banc W6 : lancer_posture.sh --mains
+# dex3) : ses maillages sont avec les autres, dans /isaac-sim/meshes.
+sudo docker cp "$DEPOT/axis_os/hal/drivers/unitree_g1/urdf/g1_29dof_with_hand_rev_1_0.urdf" \
+  "$CONTENEUR:/isaac-sim/"
 # Les scripts d'essai Isaac Sim (sim/validation/test_isaac_*.py) et leurs modules
 # de banc (banc_*.py : juge, vue du robot) sont copiés
 # dans /isaac-sim/axis_os/, d'où les lanceurs les exécutent (par exemple

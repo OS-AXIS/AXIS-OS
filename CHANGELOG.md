@@ -10,6 +10,23 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### Mains Dex3-1, étape 1 : le G1 avec mains Dex3-1 au banc Isaac
+
+- Variante `29dof_dex3` (`build_g1_joint_definitions`, `UnitreeG1HAL`,
+  `IsaacSimBridge`, `conventions_pour`) : le G1 29 DOF équipé de mains Dex3-1,
+  d'après l'URDF officiel d'Unitree (unitree_ros, BSD-3), 43 articulations ;
+  les 14 des doigts aux limites de l'URDF (position, vitesse, couple) sous le
+  JointSafetyGuard, groupe `OTHER` (hors de `move_arms()`), conventions de
+  signe non vérifiées (refusées sur un robot réel). Variantes `23dof` et
+  `29dof` inchangées.
+- `axis_os/hal/drivers/unitree_g1/dex3.py` : la main d'après les données du
+  constructeur (ordre des moteurs, gains du SDK, poses ouverte et fermée).
+- Banc W6 (`lancer_posture.sh --mains dex3` ; paumes caoutchouc par défaut,
+  inchangé) : debout, 4 m de marche avec GR00T WBC, mains ouvertes puis
+  fermées à vide, tout ce qui sort des limites de l'URDF journalisé ;
+  `lancer_t1.sh --mains dex3` refusé jusqu'à la prise Dex3 (étape 3). Détail
+  dans docs/validation_dex3.md.
+
 ### Calibration de charge : les mains alignées sur la masse avant de la peser
 
 - `ReglagesPrise.ecart_mains_calibration_m` (1 cm) et `recalages_calibration_max`

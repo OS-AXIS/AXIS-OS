@@ -236,11 +236,24 @@ G1_29DOF_JOINT_CONVENTIONS: dict[str, JointConvention] = {
 }
 
 
+# Le 29 DOF avec mains Dex3-1 : les doigts, au signe brut de l'URDF, NON
+# vérifiés comme les six ci-dessus (refusés sur un robot réel jusqu'à S2).
+G1_29DOF_DEX3_JOINT_CONVENTIONS: dict[str, JointConvention] = {
+    **G1_29DOF_JOINT_CONVENTIONS,
+    **{f"{c}_hand_{d}_joint": _non_verifiee(f"{c}_hand_{d}_joint", axe)
+       for c in ("left", "right") for d, axe in (
+           ("thumb_0", "y"), ("thumb_1", "z"), ("thumb_2", "z"), ("middle_0", "z"),
+           ("middle_1", "z"), ("index_0", "z"), ("index_1", "z"))},
+}
+
+
 def conventions_pour(variante: str) -> dict[str, JointConvention]:
-    """Table de conventions d'une variante du G1 ("23dof" ou "29dof") ;
-    lève ValueError pour toute autre valeur."""
+    """Table de conventions d'une variante du G1 ("23dof", "29dof" ou
+    "29dof_dex3") ; lève ValueError pour toute autre valeur."""
     if variante == "23dof":
         return G1_JOINT_CONVENTIONS
     if variante == "29dof":
         return G1_29DOF_JOINT_CONVENTIONS
-    raise ValueError(f"variante G1 inconnue : {variante!r} (23dof ou 29dof)")
+    if variante == "29dof_dex3":
+        return G1_29DOF_DEX3_JOINT_CONVENTIONS
+    raise ValueError(f"variante G1 inconnue : {variante!r} (23dof, 29dof ou 29dof_dex3)")

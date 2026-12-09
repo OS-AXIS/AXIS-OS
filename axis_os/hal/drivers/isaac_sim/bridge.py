@@ -73,6 +73,9 @@ URDF_PATHS = {
     # unitree_g1/urdf/deriver_mains_collision.py. Le HAL, lui, lit
     # toujours l'URDF officiel pour les articulations et les limites.
     "29dof": "/isaac-sim/g1_29dof_rev_1_0_mains_collision.urdf",
+    # Le 29 DOF avec mains Dex3-1 : l'URDF officiel tel quel, ses mains ont une
+    # collision (docs/validation_dex3.md).
+    "29dof_dex3": "/isaac-sim/g1_29dof_with_hand_rev_1_0.urdf",
 }
 
 # Application Isaac Sim démarrée, gardée ici pour que le ramasse-miettes
@@ -287,9 +290,10 @@ class IsaacSimBridge:
 
     def __init__(self, variante: str = "23dof"):
         """variante : "23dof" (23 degrés de liberté ; valeur par défaut,
-        comportement historique inchangé) ou "29dof", le robot de référence
+        comportement historique inchangé), "29dof", le robot de référence
         pour la loco-manipulation, c'est-à-dire marcher en manipulant un
-        objet (docs/integration_gr00t_wbc.md). Toute autre valeur lève
+        objet (docs/integration_gr00t_wbc.md), ou "29dof_dex3", le même avec
+        mains Dex3-1 (docs/validation_dex3.md). Toute autre valeur lève
         ValueError."""
         if variante not in URDF_PATHS:
             raise ValueError(f"variante inconnue : {variante!r}")

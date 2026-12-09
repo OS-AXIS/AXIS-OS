@@ -35,6 +35,7 @@ from axis_os.hal.core.types import (
     Vector3, Quaternion
 )
 from axis_os.hal.core.urdf_loader import load_urdf, URDFParseError
+from axis_os.hal.drivers.unitree_g1 import dex3
 from axis_os.hal.safety.limits import JointSafetyGuard, SafetyErrorKind
 from axis_os.hal.core.motion_state import MotionStateTracker
 import time
@@ -59,6 +60,11 @@ _G1_URDF_PATH = Path(__file__).parent / "urdf" / "g1_23dof_rev_1_0.urdf"
 _G1_29DOF_URDF_PATH = Path(__file__).parent / "urdf" / "g1_29dof_rev_1_0.urdf"
 
 
+# URDF officiel du G1 29 DOF avec mains Dex3-1 (sept articulations par main),
+# de même provenance (voir urdf/README.md et dex3.py).
+_G1_29DOF_DEX3_URDF_PATH = Path(__file__).parent / "urdf" / "g1_29dof_with_hand_rev_1_0.urdf"
+
+
 def build_g1_joint_definitions(variante: str = "23dof") -> List[JointDefinition]:
     """Articulations d'une variante du G1, lues dans l'URDF officiel.
 
@@ -68,16 +74,20 @@ def build_g1_joint_definitions(variante: str = "23dof") -> List[JointDefinition]
             contrôle du corps entier de NVIDIA), les modèles GR00T et
             LeRobot (bibliothèque de robotique de Hugging Face) ; voir
             docs/integration_gr00t_wbc.md.
+    29dof_dex3 : le 29dof équipé de mains Dex3-1 : ses 29 articulations,
+            identiques, plus sept par main (dex3.py), aux limites de
+            l'URDF, groupe OTHER (ni move_arms(), ni move_legs()) ;
+            docs/validation_dex3.md.
 
     Toute autre valeur de `variante` lève ValueError.
     """
     if variante == "23dof":
         return _build_g1_joint_definitions()
-    if variante == "29dof":
-        model = load_urdf(_G1_29DOF_URDF_PATH)
-        return [replace(j, group=_G1_29DOF_JOINT_GROUPS[j.joint_id])
-                for j in model.get_joints()]
-    raise ValueError(f"variante G1 inconnue : {variante!r} (23dof ou 29dof)")
+    if variante in ("29dof", "29dof_dex3"):
+        model = load_urdf(_G1_29DOF_URDF_PATH if variante == "29dof" else _G1_29DOF_DEX3_URDF_PATH)
+        groupes = _G1_29DOF_JOINT_GROUPS if variante == "29dof" else _G1_29DOF_DEX3_JOINT_GROUPS
+        return [replace(j, group=groupes[j.joint_id]) for j in model.get_joints()]
+    raise ValueError(f"variante G1 inconnue : {variante!r} (23dof, 29dof ou 29dof_dex3)")
 
 
 def _build_g1_joint_definitions() -> List[JointDefinition]:
@@ -164,6 +174,12 @@ _G1_29DOF_JOINT_GROUPS: Dict[str, JointGroup] = {
     "left_wrist_yaw_joint":    JointGroup.MANIPULATION,
     "right_wrist_pitch_joint": JointGroup.MANIPULATION,
     "right_wrist_yaw_joint":   JointGroup.MANIPULATION,
+}
+# Les doigts des mains Dex3-1 : OTHER, hors de move_arms() ; seul l'effecteur
+# de l'OS les commandera (docs/validation_dex3.md).
+_G1_29DOF_DEX3_JOINT_GROUPS: Dict[str, JointGroup] = {
+    **_G1_29DOF_JOINT_GROUPS,
+    **{j: JointGroup.OTHER for j in dex3.articulations()},
 }
 
 
@@ -341,7 +357,7 @@ class UnitreeG1HAL(IRobotHAL):
         sont transmis tels quels à G1DDSHub (voir sa docstring). Ignorés
         avec `backend="sim"`.
 
-        `variante` : "23dof" (par défaut) ou "29dof", voir
+        `variante` : "23dof" (par défaut), "29dof" ou "29dof_dex3", voir
         build_g1_joint_definitions().
         """
         super().__init__(robot_id)

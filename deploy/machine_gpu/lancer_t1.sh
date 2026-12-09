@@ -38,6 +38,25 @@
 set -euo pipefail
 CONTENEUR="isim-isaac-sim-1"
 DUREE="${1:-240}"; ACC="${2:-1}"; shift $(( $# > 2 ? 2 : $# )) || true
+# Mains du robot : les paumes caoutchouc (défaut ; --mains paumes accepté).
+# --mains dex3 : pas dans T1 avant l'étape 3 (la prise de l'app de tri est
+# celle des paumes ; docs/validation_dex3.md) ; refusé ici, avant tout effet.
+OPTIONS=()
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--mains" ]; then
+    case "${2:-}" in
+      paumes) ;;
+      dex3) echo "Mains Dex3-1 : pas encore dans T1 (la prise Dex3 arrive à l'étape 3," \
+                 "docs/validation_dex3.md). Banc du G1 avec mains Dex3-1 :" \
+                 "bash lancer_posture.sh --mains dex3"; exit 1 ;;
+      *) echo "Mains inconnues : « ${2:-} » (paumes ou dex3)"; exit 1 ;;
+    esac
+    if [ $# -ge 2 ]; then shift 2; else shift; fi
+  else
+    OPTIONS+=("$1"); shift
+  fi
+done
+set -- "${OPTIONS[@]+"${OPTIONS[@]}"}"
 # Piège constaté : un Ctrl+C sur « docker exec » coupe l'AFFICHAGE, pas la
 # simulation dans le conteneur Docker. D'anciens tests continuaient donc de
 # tourner, se partageaient la carte graphique et occupaient le port du suivi
