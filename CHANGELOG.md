@@ -10,6 +10,28 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### Mains posées à plat, W8 « orientation », prise Dex3-1 D (essais W8 et W7 du 9/12)
+
+- W8 (9/12, 19 h 19) : les rayons de torsion ne changent rien ; un contact étalé retient
+  (plaque 0,638 N·m, paume Dex3-1 0,531, main caoutchouc 0,357 à 8,8 N, posées à plat),
+  un point rien. Au T1, l'OS posait la main caoutchouc inclinée de 12,3° sur le flanc
+  (poignets laissés à leur graine) : elle touchait par un bout. La conclusion du §27.2
+  sur les paumes caoutchouc est à revoir (docs/validation_port_carton.md §30).
+- `ReglagesPrise.mains_a_plat`, `pas_a_plat_rad` : au plan de la prise, les poignets et
+  le lacet d'épaule qui posent chaque main à plat (`_vers_pose`), commandés en douceur
+  dès le placement et rendus une fois le carton posé ; pendant la fermeture, le serrage
+  et le levage, le roulis du poignet garde la paume commandée à plat. Robot simulé :
+  paume commandée à moins de 0,1° (11,8° sans), mesurée à 2,4° au plus. **Faux par
+  défaut** (trois tests existants du robot simulé en dépendent) ; activé par les bancs
+  Isaac T1 et de posture.
+- W8, jeu « orientation » (`lancer_posture.sh --contact`) : la main caoutchouc à plat,
+  comme au T1, redressée, inclinée de 3 et 6° ; la paume Dex3-1 à plat et inclinée.
+- `dex3.PRISES["D"]` : la paume posée comme A et les bouts de l'index et du majeur
+  appuyés sur le flanc devant elle (~3,5 N chacun) ; W7 la mesure avec A, A', C. W7 tient
+  le carton levé 2 s et le juge arrêté (0,5°/s, 3° au plus) avant l'essai de couple :
+  1° au levage ne vaut plus 0 (le balancement d'un pendule qui s'arrête).
+- Docs : docs/validation_dex3.md §9, docs/validation_port_carton.md §30.
+
 ### Mains Dex3-1 : torsion des contacts, prise C (trépied), couples des doigts (essai W7 du 9/12)
 
 - Banc minimal W8 (`lancer_posture.sh --torsion`, sans robot) : le frottement de

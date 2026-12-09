@@ -610,3 +610,156 @@ le fais pas sans ton accord. S'ils restaient un jour sans effet, ils resteraient
 inoffensifs ; si une version de PhysX se mettait à les appliquer, ce seraient
 des valeurs prudentes (§8.3). La doc et les commentaires qui leur prêtaient un
 effet sont corrigés (§8.2, §8.3, docs/validation_port_carton.md §29, CHANGELOG).
+
+### 9.3 W7 (19 h 40) relu : qui touchait, et la règle du levage
+
+| prise | serrage lu / vrai | qui touche (par main) | levé | tourné |
+|---|---|---|---|---|
+| A, port | 10,6 / 11,6 N | la paume seule, 8 points sur 3,8 à 4,2 cm | 2,7 cm | +18,8° |
+| A', port | 10,5 / 10,4 N | la paume seule, 4 à 8 points sur 3,0 à 3,4 cm | 4,3 cm | +1,5° |
+| C, port | 10,7 / 15,0 N | le pouce seul (14,9 et 15,2 N), doigts 0 | 2,7 cm | +16,1° |
+
+(Les trois serrages de chaque prise disent la même chose.)
+
+- **A** : la paume ne touche que par ses 4 cm près de l'arête avant (le pouce
+  oblige à mettre l'arête sous la paume) ; la ligne des mains passe ~10 cm
+  derrière le centre de gravité, le couple du poids (~0,47 N·m) la fait
+  pivoter. Un vrai échec.
+- **A'** : la paume ne touche que par une bande sous l'arête du haut ; le carton
+  tourne de 1,5 à 3,3° au levage. La règle du banc disait « plus de 1° au
+  levage : 0 retenu ». Or un carton tenu en pendule se balance au levage et
+  s'arrête : la règle confondait ce balancement avec un glissement, et
+  l'essai de couple n'a jamais été fait. **Corrigé** : le carton levé est
+  tenu 2 s, serrage gardé ; il doit s'y arrêter (0,5°/s au plus la dernière
+  seconde), à 3° au plus (au-delà, l'OS arrête le port pour le redresser,
+  docs/validation_port_carton.md §23.3) ; l'essai de couple part de là
+  (`banc_dex3_prise.jugement_levage`). A' passera donc l'essai de couple ;
+  avec 3 à 3,4 cm de paume, j'attends ~0,25 N·m, à la limite du critère.
+- **C** : les bouts de l'index et du majeur touchent les premiers (4 à 4,5 N
+  pendant le serrage), puis les doigts, souples (kp 1,5), cèdent sous la
+  poussée du bras, et seul le pouce, en appui dans sa longueur, porte le
+  serrage : un point, qui ne retient rien. C est abandonnée.
+- **Lu / vrai sur C** (7,4 / 10,8 N, 10,7 / 15,0) : l'OS lit la force aux
+  couples des bras en la supposant appliquée au point de contact de la prise
+  (le centre du trépied) ; elle l'était au bout du pouce, 8 cm plus loin : le
+  bras de levier faux fausse la lecture. Même cause que le contact à 11 cm des
+  paumes caoutchouc (ReglagesPrise.contact_main_m). Pour D, le point suivi est
+  entre la paume et les bouts des doigts, là où porte le serrage (§9.5).
+
+### 9.4 Les mains caoutchouc au T1 : posées de biais
+
+L'OS ne résout, pour fermer et serrer, que tangage, roulis d'épaule et coude ;
+le lacet d'épaule et les poignets restent à leur graine. Rejouée dans le robot
+simulé (même cinématique que l'OS, mêmes réglages ; `test_banc_contact`), la
+prise du T1 pose la paume caoutchouc **inclinée de 12,3° sur le flanc** au
+serrage (14,9° au port), paume vers le bas : le roulis d'épaule (12,8°), que
+les poignets ne compensent pas. L'arête des doigts repliés, longue de ~7 cm,
+touche donc le flanc par un bout : un point. Au T1, ces paumes retenaient
+0,006 N·m par newton de serrage (0,063 à 0,075 N·m, 0,011 à 0,041 N·m de marge
+au-delà du poids, docs/validation_port_carton.md §27.2) ; posée à plat dans W8,
+la même enveloppe convexe touche par 3 points sur 7,3 cm et retient 0,357 N·m
+à 8,8 N, soit 0,041 N·m par newton : **près de 7 fois plus**.
+
+C'est ton hypothèse, chiffrée : **le problème était l'orientation des mains au
+contact.** Le T1 utilise exactement l'enveloppe de W8 (la collision des mains
+caoutchouc est leur maillage visuel, `deriver_mains_collision.py`).
+
+**À prouver sur GPU** (W8, jeu « orientation », `lancer_posture.sh --contact`) :
+la même main, au même serrage et au même essai, posée à plat, comme au T1,
+redressée comme l'OS la pose désormais (§9.6), puis inclinée de 3 et 6° (roulis,
+le sens du T1), de 3° dans l'autre sens et de 3° en lacet ; la paume Dex3-1 à
+plat et inclinée de 3°. Le corps est tourné, pas le maillage : PhysX garde la
+même enveloppe. Lecture : « L'ORIENTATION EXPLIQUE » si à plat et redressée
+passent le critère et pas comme au T1 ; et jusqu'où l'inclinaison est tolérée.
+
+### 9.5 La prise D : la paume, et les bouts de l'index et du majeur
+
+La paume posée exactement comme A (pouce derrière l'arête côté robot) ; l'index
+et le majeur commandés à (-0,26 ; -0,36) rad.
+
+| | D |
+|---|---|
+| doigts libres | leurs bouts 19 mm au-delà de la face de la paume |
+| repoussés par le flanc | arrêtés vers (-0,065 ; -0,26) rad, bouts dans le plan de la paume à (16,3 ; ±2,8) cm, la phalange 0 à 4,6 mm du flanc |
+| précharge (kp 1,5) | 0,29 et 0,15 N·m, ~3,5 N par bout (l'URDF permet 1,4 N·m) |
+| garde-fous | aucune consigne refusée, doigts suivis, en retard, ou arrêtés par le flanc (0,2 rad d'écart, 0,93 admis) |
+| sur le carton | les bouts à 11,7 cm de la face avant, 1,7 cm au-delà du centre de gravité, 2,1 et 7,8 cm au-dessus de lui |
+| contact | de la paume (près de l'arête avant) au milieu du carton : ~11 cm |
+
+Analyse limite de Coulomb (μ 0,8, 10,7 N par main, carton de 0,5 kg ; mon
+calcul, pas une mesure) : avec ~3,5 N par bout, **~0,78 N·m retenus au-delà du
+poids** (6 poussées de pas) ; A, paume seule au bord : 0,03. La part des doigts
+compte : 2,5 N par bout, 0,63 ; 4,5 N, 0,57 (la paume ne porte presque plus).
+Avec le facteur d'optimisme de PhysX (§9.1), D garde de la marge ; le banc le dira.
+
+### 9.6 Dans l'OS : les mains caoutchouc posées à plat
+
+`ReglagesPrise.mains_a_plat`, **faux par défaut, activé par les bancs Isaac T1
+et de posture** :
+- **au plan de la prise** : les poignets et le lacet d'épaule qui posent chaque
+  main à plat là où la fermeture la fera toucher (la plus petite rotation de sa
+  paume, son point de contact gardé : `_vers_pose`, la cinématique d'orientation
+  qu'utilisait déjà le port), dits au journal ;
+- **au placement** : commandés en douceur depuis leur consigne d'avant (jamais un
+  saut), et rendus à elle quand le carton est posé ;
+- **pendant la fermeture, le serrage et le levage** : le serrage tourne encore le
+  roulis d'épaule (~2,5°) ; le roulis du poignet garde la paume commandée à
+  plat, au plus 0,01 rad par consigne. Son axe est le long de l'avant-bras :
+  le point de contact, sur l'axe de la main, ne bouge presque pas ;
+- sans poignets commandables (HAL 23 DOF) : rien ne change, au bit près.
+
+Robot simulé, prise du T1 : la paume commandée reste à moins de 0,1° de roulis
+au serrage, au levage et au port ; mesurée (souplesse des bras, recalée sur
+GPU), à 2,4° au plus, contre 11,8° sans. Aucune consigne refusée par le
+garde-fou ; chaque consigne de poignet à 0,01 rad au plus de la précédente.
+Le plan coûte ~100 ms au lieu de ~28.
+
+**Pourquoi pas encore par défaut.** Activé partout, il change la géométrie des
+bras dans le robot simulé, et avec elle trois tests existants, sur la
+cinquantaine passés avant que je l'arrête : la pesée sans calibration tombe par
+hasard juste (+0,0 % ; le test attend une erreur visible des coudes faussés),
+l'ouverture des deux mains par les lacets d'épaule (0,08 rad) lâche désormais
+le carton au lieu de le desserrer seulement, et la dépose en limite de portée.
+Ce ne sont pas des défauts de sécurité, mais je ne change pas de test existant
+sans ton accord ; et le vrai robot ne doit changer qu'après l'essai GPU. Si T1
+le valide, je te proposerai de l'activer par défaut avec ces trois tests revus.
+
+**Ce qui ne change pas** : le modèle de contact du robot simulé (`contacts_t1`,
+recalé sur les essais T1) ne dépend pas de l'orientation des mains : les tests
+n'y gagnent rien de plus favorable ; aucun garde-fou, aucun plafond, aucun
+seuil de détection n'est touché ; les poignets passent comme toute consigne par
+le JointSafetyGuard.
+
+### 9.7 Les essais GPU
+
+```
+bash ~/AXIS-OS/deploy/machine_gpu/lancer_posture.sh --contact
+bash ~/AXIS-OS/deploy/machine_gpu/lancer_posture.sh --mains dex3 --prise
+bash ~/AXIS-OS/deploy/machine_gpu/lancer_t1.sh 600 4 --masse-carton 0.5
+```
+
+1. W8 « orientation » (~5 min) : l'hypothèse prouvée ou non, et la tolérance.
+2. W7 (~25 min) : A, A', C, D au serrage du port ; la prise choisie si l'une
+   passe 2 × 0,13 N·m.
+3. T1 (10 min simulées, vidéo × 4) : les paumes caoutchouc posées à plat par
+   l'OS (le banc l'active) ; le premier port de 4 m avec la nouvelle prise, et le
+   dépôt.
+
+### 9.8 Risques
+
+- **PhysX optimiste sur un contact étalé** (§9.1, ~1,3 à 1,7 fois une pression
+  uniforme) : une prise qui passe juste au banc pourrait ne pas tenir sur le
+  vrai robot. D vise ~3 fois le critère pour cela.
+- **Tolérance d'inclinaison inconnue** : au robot simulé, la paume reste à
+  ~2,4° du flanc (souplesse) ; si W8 dit que 3° suffisent à tout perdre, il
+  faudra la compenser (raideur des poignets, ou orientation corrigée sur les
+  angles mesurés).
+- **Les doigts de D** : leur force vient de leur précharge (kp 1,5). Sur le vrai
+  robot, kp, frottement des bouts et souplesse de leurs pads sont inconnus ;
+  les capteurs de pression des bouts (Dex3-1) diraient s'ils appuient : c'est
+  la suite naturelle (le toucher, pas la seule cinématique).
+- **La lecture du serrage** dépend du point de contact supposé (§9.3) ; pour D,
+  il est pris au milieu ; une erreur de 3 cm fausserait la lecture de ~20 %.
+- **Le plan des mains à plat** échoue sans bruit si un bras n'y arrive pas (les
+  mains restent alors comme avant) ; le journal le dit en creux (pas de ligne
+  « mains à plat »).
