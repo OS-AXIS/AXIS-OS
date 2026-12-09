@@ -10,6 +10,25 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### Mains Dex3-1 : torsion des contacts, prise C (trépied), couples des doigts (essai W7 du 9/12)
+
+- Banc minimal W8 (`lancer_posture.sh --torsion`, sans robot) : le frottement de
+  torsion de PhysX mesuré (plaque, sphère, paume Dex3-1, main caoutchouc ; sans rayon,
+  avec), son facteur et sa règle écrits pour W7. PhysX ne retient rien en torsion sur
+  un contact à un seul point d'ancrage sans `minTorsionalPatchRadius` (SDK 5.3).
+- Rayons de torsion réalistes et prudents posés sur les mains (`banc_torsion` :
+  paume Dex3-1 3 mm, bouts des doigts 0,5 mm, main caoutchouc 0,5 mm) : W7, T1, posture.
+- `dex3.PRISES["C"]` : un trépied des bouts du pouce, de l'index et du majeur sur le
+  flanc, la paume à 5,1 cm, doigts préchargés ; `PriseDex3.doigts`, `saillie_m`
+  (A et A' inchangées). W7 mesure A, A' et C, dit qui touche (toutes directions),
+  les points de contact, la rotation au couple du critère.
+- Doigts Dex3-1 dans le pont Isaac Sim : effort max des entraînements ramené à celui de
+  l'URDF ; un second JointSafetyGuard par doigt face à la position mesurée
+  (`G1SimulatedActuator.brancher_mesure`, `torque_max / kp`), en plus du premier ;
+  `IsaacSimBridge.couples_vrais`. Les « hors limites » de W7 étaient le bruit
+  d'estimation des couples. Détail : docs/validation_dex3.md §8, et
+  docs/validation_port_carton.md §29 (les §25 à §27 relus).
+
 ### Mains Dex3-1, étape 3a : banc statique de la prise, condition de l'essai de 4 m
 
 - Banc Isaac W7 (`lancer_posture.sh --mains dex3 --prise`) : le G1 avec mains Dex3-1,

@@ -23,7 +23,7 @@ Licence : Apache 2.0 (open-source)
 
 from __future__ import annotations
 from pathlib import Path
-from typing import Optional, Dict, List
+from typing import Callable, Optional, Dict, List, Tuple
 from dataclasses import replace
 
 from axis_os.hal.core.interfaces import IRobotHAL, IActuator, IIMU, IForceTorqueSensor
@@ -218,6 +218,30 @@ class G1SimulatedActuator(IActuator):
         self._torque      = 0.0
         self._current     = 0.0
         self._temperature = 25.0
+        # Branchés par une simulation physique (brancher_mesure) : None sans elle.
+        self._mesure: Optional[Callable[[], Tuple[float, float]]] = None
+        self._guard_mesure: Optional[JointSafetyGuard] = None
+
+    def brancher_mesure(self, mesure: Callable[[], Tuple[float, float]], kp: float) -> None:
+        """Simulation physique (pont Isaac Sim) : `mesure` rend la position et
+        la vitesse MESURÉES de l'articulation, `kp` est le gain de son
+        entraînement en position. Chaque commande passe alors aussi un second
+        JointSafetyGuard, qui compare la consigne à la position mesurée, à
+        position_delta_max = torque_max / kp : le couple du PD, kp × écart,
+        n'atteint jamais torque_max (URDF), comme sur le vrai robot
+        (G1DDSActuator, dont le retour est la mesure du moteur). Il s'ajoute au
+        premier, qui compare toujours la consigne à la précédente : rien de ce
+        qu'il refusait ne passe. Pourquoi : sans cela, dans le pont, le
+        garde-fou ne voit que la consigne d'avant ; un doigt bloqué par un
+        objet pourrait être commandé toujours plus loin, et seul l'effort
+        maximal de la simulation bornerait son couple (docs/validation_dex3.md
+        §8)."""
+        if not kp > 0.0:
+            raise ValueError(f"brancher_mesure({self.joint_id}) : kp {kp} doit être > 0")
+        self._mesure = mesure
+        self._guard_mesure = JointSafetyGuard(
+            self.joint_id, replace(self.definition.limits,
+                                   position_delta_max=self.definition.limits.torque_max / kp))
 
     def initialize(self) -> HALStatus:
         self._state = ActuatorState.IDLE
@@ -272,6 +296,24 @@ class G1SimulatedActuator(IActuator):
         if not ok:
             print(f"  [SAFETY] {violation}")
             return HALStatus.ERROR_LIMIT
+        if self._guard_mesure is not None:
+            # La consigne face à la position MESURÉE (brancher_mesure) ; une
+            # mesure illisible refuse la commande (NaN : INVALID_VALUE).
+            try:
+                pos, vel = self._mesure()
+            except Exception:                              # noqa: BLE001
+                pos, vel = float("nan"), float("nan")
+            mesuree = ActuatorFeedback(
+                joint_id=self.joint_id, state=self._state, position=float(pos),
+                velocity=float(vel), torque=0.0, current=0.0,
+                temperature=self._temperature, voltage=48.0)
+            if mesuree.position != mesuree.position:       # NaN
+                print(f"  [SAFETY] {self.joint_id} : position mesurée illisible, commande refusée")
+                return HALStatus.ERROR_LIMIT
+            ok, violation = self._guard_mesure.validate_command(command, mesuree)
+            if not ok:
+                print(f"  [SAFETY] {violation} (face à la position mesurée)")
+                return HALStatus.ERROR_LIMIT
         if command.position is not None: self._position = command.position
         if command.velocity is not None: self._velocity = command.velocity
         if command.torque   is not None: self._torque   = command.torque

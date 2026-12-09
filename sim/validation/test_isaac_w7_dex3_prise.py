@@ -13,11 +13,21 @@ docs/validation_port_carton.md §27.2) au serrage que l'OS commande au port ;
 si les deux prises passent, la plus grande marge ; aucune : rapport chiffré
 avant la prise B (banc_dex3_prise.choisir).
 
-Deux prises, mesurées de la même façon (dex3.PRISES) :
+Trois prises, mesurées de la même façon (dex3.PRISES) :
   A   paume à plat sur le flanc, pouce derrière l'arête côté robot ; sur ce
       carton, la ligne des mains passe à 7,7 cm du centre de gravité, que
       l'OS n'admet pas (tolerances_cg) : le banc la commande lui-même ;
-  A'  paume à plat sur le haut du flanc, pouce au-dessus de l'arête du haut.
+  A'  paume à plat sur le haut du flanc, pouce au-dessus de l'arête du haut ;
+  C   trépied : les bouts du pouce, de l'index et du majeur sur le flanc, la
+      paume à 5,1 cm de lui, les doigts préchargés (§8 : la paume Dex3-1 est
+      bombée, elle touche presque en un point ; A et A' ne serraient que par
+      elle, doigts en retrait de 4 à 5 mm, pouce à 1 cm du carton).
+Essai du 9 décembre 2026 (§8) : les formes de collision des mains reçoivent
+le rayon de torsion réaliste et prudent de banc_torsion (PhysX ne retient
+rien en torsion sans lui, sur un contact à un seul point d'ancrage), ramené
+au facteur que W8 a mesuré ; le relevé dit la force de chaque partie dans
+toutes les directions, les points de contact des paumes, et le couple des
+doigts vrai (comparé aux limites de l'URDF) et estimé.
 Trois serrages (banc_dex3_prise.niveaux_serrage) : le plancher que l'OS vise
 d'après le poids (lu), celui qu'il commande au port (10,7 N lus au plus, moins
 si les plafonds des bras l'arrêtent à 1,5 N·m), et 12 N vrais pour comparer.
@@ -63,6 +73,7 @@ from axis_os.hal.drivers.isaac_sim.bridge import (  # noqa: E402
     IsaacSimBridge, start_simulation_app,
 )
 import banc_dex3_prise as B  # noqa: E402
+import banc_torsion as T  # noqa: E402
 from banc_dex3 import HorsLimites, rampe  # noqa: E402
 from banc_prise import demarrer_services, eclairer, gains_prise, poser_devant  # noqa: E402
 
@@ -111,6 +122,13 @@ class CapteursDex3:
         self.raisons = []
         self._carton = ""
         self._physx = None
+        # Du dernier relevé : la force dans toutes les directions par partie
+        # (N ; lire() ne rend que sa composante normale aux flancs : un pouce
+        # sur la face avant ou le dessus y vaut 0), et les points de contact
+        # (nombre, étendue en m : un seul point d'ancrage du frottement en
+        # deçà de 2,5 cm, banc_torsion).
+        self.totaux = {}
+        self.points = {}
 
     def preparer(self, stage, racine, carton):
         from pxr import PhysxSchema, UsdPhysics
@@ -156,7 +174,7 @@ class CapteursDex3:
             self.raisons.append(f"relevé du rapport de contact : {exc}")
             self.methode = None
             return {}
-        forces = {}
+        forces, totaux, points = {}, {}, {}
         for h in entetes:
             a = str(PhysicsSchemaTools.intToSdfPath(h.actor0))
             b = str(PhysicsSchemaTools.intToSdfPath(h.actor1))
@@ -164,13 +182,19 @@ class CapteursDex3:
                 self.corps.get(b) if a.startswith(self._carton) else None)
             if main is None:
                 continue
-            somme = [0.0, 0.0, 0.0]
+            somme, pts = [0.0, 0.0, 0.0], []
             for i in range(h.contact_data_offset, h.contact_data_offset + h.num_contact_data):
                 imp = donnees[i].impulse
                 for k in range(3):
                     somme[k] += float(imp[k])
+                pts.append([float(donnees[i].position[k]) for k in range(3)])
             f = abs(sum(somme[k] * float(axe[k]) for k in range(3))) / self.dt
             forces[main] = forces.get(main, 0.0) + f
+            totaux[main] = totaux.get(main, 0.0) + math.sqrt(sum(v * v for v in somme)) / self.dt
+            n, e = points.get(main, (0, 0.0))
+            etendue = max((math.dist(u, v) for u in pts for v in pts), default=0.0)
+            points[main] = (n + len(pts), max(e, etendue))
+        self.totaux, self.points = totaux, points
         return forces
 
 
@@ -307,6 +331,17 @@ def main():
             lies += 1
     print(f"  mains Dex3-1 : frottement {frottement:g} (au plus petit avec le carton), "
           f"{lies} prim(s) lié(s)", flush=True)
+    # Torsion des contacts (docs/validation_dex3.md §8) : les rayons réalistes
+    # et prudents des mains Dex3-1 (banc_torsion.RAYONS_DEX3) sur leurs formes de
+    # collision ; divisés par le facteur de PhysX que W8 a mesuré s'il retient
+    # plus que μ N r ; sur le carton aussi si W8 a trouvé que PhysX prend le plus
+    # petit des deux rayons.
+    facteur_w8, regle_w8, texte_w8 = T.lire_resultat(SORTIE / T.FICHIER_W8)
+    rayons = T.rayons_physx(T.RAYONS_DEX3, facteur_w8)
+    _, texte_t = T.regler_torsion(
+        stage, "/World/g1", rayons,
+        carton=("/World/carton", rayons["hand_palm_link"]) if regle_w8 == "min" else None)
+    print(f"  {texte_t} ; {texte_w8}", flush=True)
     capteurs = CapteursDex3(cfg.physics_dt)
     capteurs.preparer(stage, "/World/g1", "/World/carton")
     outil = OutilCouple("/World/carton")
@@ -319,6 +354,8 @@ def main():
         print(f"  {ligne}", flush=True)
     print(f"  forces vraies : {capteurs.methode or 'AUCUN MOYEN'} ; outil de couple : "
           f"{outil.methode or 'AUCUN MOYEN'}", flush=True)
+    print(f"  {T.reglages_scene(stage)}", flush=True)
+    print(f"  {T.formes_collision(stage, '/World/g1', 'hand_palm_link')}", flush=True)
 
     g = pol.gains()
     for i, j in enumerate(cfg.body_joints[cfg.num_actions:]):
@@ -375,12 +412,22 @@ def main():
     video_ok = rec.start()
     etat = {"k": 0, "chute": None, "prise": "", "niveau": "", "phase": "debout", "couple": 0.0,
             "rot": 0.0, "rot_carton": 0.0, "vrai": (0.0, 0.0), "lu": (0.0, 0.0),
-            "parts": {}, "ecart": (0.0, 0.0), "reserve": 0.0}
+            "parts": {}, "totaux": {}, "points": {}, "ecart": (0.0, 0.0), "reserve": 0.0}
     releve = []
 
     def couples_estimes():
         e = bridge.couples()
         return None if e is None else {j: float(e[idx[j]]) for j in names}
+
+    def couples_vrais():
+        """Ceux que la physique applique, sans les erreurs d'estimation : ceux
+        à comparer aux limites de l'URDF (essai du 9/12 : des « hors limites »
+        des doigts n'étaient que le bruit de BruitCouples, §8)."""
+        e = bridge.couples_vrais()
+        return None if e is None else {j: float(e[idx[j]]) for j in names}
+
+    def plus_grand(tau):
+        return max((abs(tau[j]) for j in doigts), default=0.0) if tau else 0.0
 
     def pas():
         loco.tick()
@@ -395,11 +442,11 @@ def main():
         sim_t[0] += cfg.control_dt
         etat["k"] += 1
         st = read_state()
-        tau = couples_estimes()
-        for ligne in hors.relever(sim_t[0], etat["phase"], st.joint_pos, st.joint_vel, tau):
+        tau, tau_v = couples_estimes(), couples_vrais()
+        for ligne in hors.relever(sim_t[0], etat["phase"], st.joint_pos, st.joint_vel, tau_v):
             print(f"  {ligne}", flush=True)
         pc, _ = carton.get_world_pose()
-        parts = etat["parts"]
+        parts, totaux, points = etat["parts"], etat["totaux"], etat["points"]
         releve.append({
             "t_s": f"{sim_t[0]:.2f}", "prise": etat["prise"], "niveau": etat["niveau"],
             "phase": etat["phase"], "couple_nm": f"{etat['couple']:.3f}",
@@ -411,7 +458,15 @@ def main():
                for k in ("paume", "doigts", "pouce") for c, cote in (("g", "left"), ("d", "right"))},
             "enfoncement_g_m": f"{-etat['ecart'][0]:.4f}", "enfoncement_d_m": f"{-etat['ecart'][1]:.4f}",
             "reserve_plafonds_nm": f"{etat['reserve']:.2f}", "carton_z_m": f"{float(pc[2]):.4f}",
-            "refus_garde_fou": refus["doigts"] + refus["corps"]})
+            "refus_garde_fou": refus["doigts"] + refus["corps"],
+            **{f"{k}_{c}_tot_n": f"{totaux.get((cote, k), 0.0):.2f}"
+               for k in ("paume", "doigts", "pouce") for c, cote in (("g", "left"), ("d", "right"))},
+            **{f"points_paume_{c}": points.get((cote, "paume"), (0, 0.0))[0]
+               for c, cote in (("g", "left"), ("d", "right"))},
+            **{f"etendue_paume_{c}_m": f"{points.get((cote, 'paume'), (0, 0.0))[1]:.4f}"
+               for c, cote in (("g", "left"), ("d", "right"))},
+            "couple_doigts_max_nm": f"{plus_grand(tau_v):.3f}",
+            "couple_doigts_estime_max_nm": f"{plus_grand(tau):.3f}"})
         if capture:
             rec.image([f"Prise {etat['prise']} — {etat['niveau']} — {etat['phase']}",
                        f"Serrage vrai {etat['vrai'][0]:.1f} / {etat['vrai'][1]:.1f} N, lu "
@@ -552,7 +607,8 @@ def main():
             parts = capteurs.lire(bassin()[1] @ axes_b[:, 1])
             vrai = [sum(parts.get((c, k), 0.0) for k in CapteursDex3.PARTIES)
                     for c in ("left", "right")]
-            etat.update(lu=tuple(lu), vrai=tuple(vrai), parts=parts, reserve=reserve_plafonds(tau))
+            etat.update(lu=tuple(lu), vrai=tuple(vrai), parts=parts, totaux=dict(capteurs.totaux),
+                        points=dict(capteurs.points), reserve=reserve_plafonds(tau))
             return lu, vrai, etat["reserve"]
 
         ecart = ECART_PRES_M
@@ -585,9 +641,18 @@ def main():
             else:
                 tenu = None
         lu_s, vrai_s = etat["lu"], etat["vrai"]
-        parts_s = dict(etat["parts"])
+        parts_s, totaux_s, points_s = dict(etat["parts"]), dict(etat["totaux"]), dict(etat["points"])
         atteint = (f"{np.mean(lu_s):.1f} N lus, {np.mean(vrai_s):.1f} N vrais par main"
                    + (" (arrêté par les plafonds des bras)" if limite_plafonds["vu"] else ""))
+        # Qui touche, au serrage : chaque partie, normale aux flancs / dans
+        # toutes les directions ; les points de contact de chaque paume.
+        contacts_txt = " ; ".join(
+            f"{'G' if c == 'left' else 'D'} " + ", ".join(
+                f"{k} {parts_s.get((c, k), 0.0):.1f}/{totaux_s.get((c, k), 0.0):.1f}"
+                for k in ("paume", "doigts", "pouce"))
+            + f" N (paume : {points_s.get((c, 'paume'), (0, 0.0))[0]} points sur "
+              f"{100 * points_s.get((c, 'paume'), (0, 0.0))[1]:.1f} cm)"
+            for c in ("left", "right"))
         etat["phase"] = "levage"
         z0 = float(carton.get_world_pose()[0][2])
         _, rb = bassin()
@@ -609,11 +674,14 @@ def main():
         t0 = sim_t[0]
         while sim_t[0] - t0 < 3.0 and etat["chute"] is None:
             serrer(min(B.LEVAGE_M, B.LEVAGE_M * (sim_t[0] - t0) / 2.0))
+            rot, rot_c = rotation_relative(rc_s, rm_s)   # au relevé, pendant le levage aussi
+            etat.update(rot=rot, rot_carton=rot_c)
             pas()
         leve = float(carton.get_world_pose()[0][2]) - z0
         tourne, _ = rotation_relative(rc_s, rm_s)
         texte_base = (f"serrage {atteint} ; levé de {100 * leve:.1f} cm, tourné de "
-                      f"{math.degrees(tourne):+.2f}° dans les mains")
+                      f"{math.degrees(tourne):+.2f}° dans les mains ; contacts au serrage, normal/total : "
+                      f"{contacts_txt}")
         # Mains en place et serrage atteint : un carton qui ne suit pas le
         # levage, ou qui tourne sous son seul poids, est un résultat, pas une
         # panne du banc : la prise ne retient rien au-delà de son poids.
@@ -647,14 +715,17 @@ def main():
             sens = ", ".join(f"{'+' if s > 0 else '−'} : " + (
                 f"{essai.glissements[s]:.3f} N·m" if essai.glissements[s] is not None else
                 f"tenu jusqu'à {B.COUPLE_MAX_NM:g} N·m") for s in (1, -1) if s in essai.glissements)
-            parts_txt = " ; ".join(
-                f"{'G' if c == 'left' else 'D'} paume {parts_s.get((c, 'paume'), 0.0):.1f}, doigts "
-                f"{parts_s.get((c, 'doigts'), 0.0):.1f}, pouce {parts_s.get((c, 'pouce'), 0.0):.1f} N"
-                for c in ("left", "right"))
+            # Souple ou glissant : la rotation au couple du critère, et ce qu'il
+            # en reste le couple revenu à 0 (le glissement reste jugé à 1°).
+            repere = ", ".join(
+                f"{'+' if s > 0 else '−'} : {math.degrees(essai.au_repere[s]):+.2f}° (reste "
+                f"{math.degrees(essai.residus.get(s, float('nan'))):+.2f}°)"
+                for s in (1, -1) if s in essai.au_repere)
             sortie = {"retenu": ret, "texte": (
                 f"{texte_base} ; glissement {sens}" + (
                     f" ; retenu au-delà du poids {ret:.3f} N·m ({ret / B.POUSSEE_PAS_NM:.1f} poussées)"
-                    if ret is not None else " ; essai inachevé") + f" ; contacts au serrage : {parts_txt}")}
+                    if ret is not None else " ; essai inachevé")
+                + (f" ; à {essai.couple_repere:.2f} N·m, rotation {repere}" if repere else ""))}
         # Carton reposé, mains rouvertes.
         etat["phase"] = "repose"
         t0 = sim_t[0]
@@ -766,7 +837,7 @@ def main():
     check("Outil de couple contrôlé (basculement du carton posé)", not any(
         r.startswith("outil") for r in raisons_non_mesure))
     check("Le robot ne tombe pas", etat["chute"] is None)
-    check("A et A' mesurées au serrage du port", all(
+    check(f"{', '.join(dex3.PRISES)} mesurées au serrage du port", all(
         mesures.get(p, {}).get("port") is not None for p in dex3.PRISES))
     check(f"Aucune consigne refusée par le garde-fou (doigts : {refus['doigts']}, corps : "
           f"{refus['corps']})", refus["doigts"] + refus["corps"] == 0)

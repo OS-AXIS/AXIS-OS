@@ -36,6 +36,17 @@
 #                                        Dex3-1 (0,8 par défaut, celui que l'OS
 #                                        suppose ; 1,2 : celui des paumes
 #                                        caoutchouc des bancs)
+#   --torsion                            le banc minimal du frottement de
+#                                        torsion dans PhysX (W8,
+#                                        test_isaac_w8_torsion.py), sans robot :
+#                                        plaque, sphère, paume Dex3-1 et main
+#                                        caoutchouc serrées à 10 N, couple
+#                                        croissant autour de la normale, sans
+#                                        puis avec rayon de torsion
+#                                        (docs/validation_dex3.md, §8) ;
+#                                        torsion_w8_AAAAMMJJ_HHMM.log et .csv,
+#                                        torsion_w8.json (lu par W7 : à lancer
+#                                        AVANT --mains dex3 --prise)
 #
 # Résultats dans ~/videos : posture_AAAAMMJJ_HHMM.log (journal, verdict
 # « BANC DE POSTURE : PASSÉ » ou « ÉCHOUÉ » et ses raisons),
@@ -45,17 +56,22 @@
 set -euo pipefail
 CONTENEUR="isim-isaac-sim-1"
 V=/isaac-sim/videos
-MAINS="paumes"; RECUPERER=""; PRISE=""; FROTTEMENT=""
+MAINS="paumes"; RECUPERER=""; PRISE=""; FROTTEMENT=""; TORSION=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --mains) MAINS="${2:-}"; if [ $# -ge 2 ]; then shift 2; else shift; fi ;;
     --recuperer) RECUPERER=1; shift ;;
     --prise) PRISE=1; shift ;;
     --frottement-mains) FROTTEMENT="${2:-}"; if [ $# -ge 2 ]; then shift 2; else shift; fi ;;
-    *) echo "Option inconnue : $1 (--mains paumes|dex3, --prise, --frottement-mains, --recuperer)"
+    --torsion) TORSION=1; shift ;;
+    *) echo "Option inconnue : $1 (--mains paumes|dex3, --prise, --frottement-mains, --torsion, --recuperer)"
        exit 1 ;;
   esac
 done
+if [ -n "$TORSION" ] && { [ -n "$PRISE" ] || [ "$MAINS" != "paumes" ] || [ -n "$FROTTEMENT" ]; }; then
+  echo "--torsion se lance seul (banc sans robot), puis : --mains dex3 --prise"
+  exit 1
+fi
 if [ -n "$PRISE" ] && [ "$MAINS" != "dex3" ]; then
   echo "Le banc statique de prise (--prise) est celui des mains Dex3-1 : --mains dex3 --prise"
   exit 1
@@ -65,8 +81,13 @@ if [ -n "$FROTTEMENT" ] && { [ -z "$PRISE" ] || ! [[ "$FROTTEMENT" =~ ^[0-9]+([.
   exit 1
 fi
 case "$MAINS" in
-  paumes) TEST=test_isaac_w5_gr00t_posture.py; NOM=posture
-          LOG=posture.log; FINI=posture.fini; CSV=posture.csv; MP4=posture.mp4 ;;
+  paumes) if [ -n "$TORSION" ]; then
+            TEST=test_isaac_w8_torsion.py; NOM=torsion_w8
+            LOG=torsion_w8.log; FINI=torsion_w8.fini; CSV=torsion_w8.csv; MP4=torsion_w8.mp4
+          else
+            TEST=test_isaac_w5_gr00t_posture.py; NOM=posture
+            LOG=posture.log; FINI=posture.fini; CSV=posture.csv; MP4=posture.mp4
+          fi ;;
   dex3)   if [ -n "$PRISE" ]; then
             TEST=test_isaac_w7_dex3_prise.py; NOM=dex3_prise
             LOG=dex3_prise.log; FINI=dex3_prise.fini; CSV=dex3_prise.csv; MP4=dex3_prise.mp4
@@ -118,8 +139,12 @@ if sudo docker exec "$CONTENEUR" test -f "$V/$FINI"; then
     && echo "Relevé : $HOME/videos/${NOM}_$H.csv"
   sudo docker cp "$CONTENEUR:$V/$MP4" "$HOME/videos/" 2>/dev/null \
     && echo "Vidéo : $HOME/videos/$MP4"
+  if [ -n "$TORSION" ]; then
+    sudo docker cp "$CONTENEUR:$V/torsion_w8.json" "$HOME/videos/${NOM}_$H.json" 2>/dev/null \
+      && echo "Résultat (lu par W7) : $HOME/videos/${NOM}_$H.json"
+  fi
   echo "--- bilan ---"
   sed -n '/RÉSULTATS /,/Résultats :/p' "$HOME/videos/${NOM}_$H.log" 2>/dev/null
 else
-  echo "Le banc tourne encore. Reprendre : bash ~/AXIS-OS/deploy/machine_gpu/lancer_posture.sh --mains $MAINS ${PRISE:+--prise }--recuperer"
+  echo "Le banc tourne encore. Reprendre : bash ~/AXIS-OS/deploy/machine_gpu/lancer_posture.sh --mains $MAINS ${PRISE:+--prise }${TORSION:+--torsion }--recuperer"
 fi
