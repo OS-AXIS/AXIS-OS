@@ -51,7 +51,7 @@ from banc_posture import (  # noqa: E402
     COLONNES, MAINTIEN_S, Palier, inclinaison_deg, paliers, verdict,
 )
 from banc_prise import (  # noqa: E402
-    demarrer_services, gains_prise, objets_inconnus, plateau_site, poser_devant,
+    demarrer_services, gains_prise, mains_du_banc, objets_inconnus, plateau_site, poser_devant,
     preparer_scene, profil_robot_banc,
 )
 
@@ -251,6 +251,9 @@ def main():
     # série avec carton jamais faite).
     demarrer_services([("locomotion", loco), ("manipulation", manip)],
                       journal=lambda m_: print(f"  {m_}", flush=True))
+    # Les mains du robot (paumes caoutchouc), déclarées à son profil, vérifiées par l'OS.
+    mains_du_banc(manip, *profil_robot_banc(GRAINE_COUPLES), "paumes_caoutchouc", names,
+                  journal=lambda m_: print(f"  {m_}", flush=True))
 
     chemins = {}
 

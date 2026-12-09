@@ -95,6 +95,7 @@ def main():
     from axis_os.services.locomotion.service import (
         BaseState, LocomotionService, LocomotionState,
     )
+    from axis_os.services.manipulation import effecteur
 
     cfg = GR00TWBCConfig()
     pol = GR00TWBCPolicy(POLICIES / "gr00t_wbc_balance.onnx",
@@ -252,7 +253,7 @@ def main():
     # Remis debout en dernier avant la boucle, au départ de la marche (code commun
     # des bancs : IsaacSimBridge.remettre_debout).
     print(f"  robot avant la boucle : {bridge.remettre_debout(q0v, pos0, CAP_MARCHE)}", flush=True)
-    ecarts = {}
+    ecarts, refus_mains = {}, "pas vérifiées"
     try:
         port = {"left_shoulder_pitch_joint": EPAULE_TANGAGE,
                 "right_shoulder_pitch_joint": EPAULE_TANGAGE,
@@ -266,6 +267,16 @@ def main():
             vers_doigts(ouverte)                  # doigts de 0 à la pose ouverte
             pas()
         ecarts["ouverte"] = ecart_doigts(read_state())
+        # Vérification des mains au démarrage, celle de l'OS (effecteur.verifier) :
+        # les 14 articulations des doigts présentes, et chaque doigt qui répond à
+        # une consigne de 0,02 rad (dex3.essai_reponse, par les consignes du banc,
+        # donc par le HAL et son garde-fou).
+        etat["phase"] = "vérification des mains"
+        eff, texte_mains = effecteur.verifier("dex3", names, lambda: dex3.essai_reponse(
+            consigne_doigts.update, lambda: {j: read_state().joint_pos[j] for j in doigts},
+            pendant, limites_doigts, depart=lambda: dict(consigne_doigts)))
+        refus_mains = "" if eff is not None else texte_mains
+        print(f"  [{sim_t[0]:6.1f}s] mains du robot : {texte_mains}", flush=True)
         etat["phase"] = "marche"
         t0 = sim_t[0]
         while parcouru() < DISTANCE_M and sim_t[0] - t0 < MARCHE_MAX_S and etat["chute"] is None:
@@ -292,7 +303,9 @@ def main():
     for ligne in hors.bilan():
         print(f"  {ligne}")
     passe, raisons = verdict(etat["chute"], parcouru(), ecarts, refus["doigts"] + refus["corps"],
-                             hors)
+                             hors, mains=refus_mains)
+    check("Mains Dex3-1 vérifiées au démarrage (articulations, réponse des doigts)",
+          not refus_mains)
     check("Le robot ne tombe pas", etat["chute"] is None)
     check(f"Marche de {DISTANCE_M:g} m à {VITESSE_M_S:g} m/s ({parcouru():.2f} m)",
           parcouru() >= DISTANCE_M - 0.05)

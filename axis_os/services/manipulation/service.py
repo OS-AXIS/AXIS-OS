@@ -96,6 +96,7 @@ from axis_os.hal.core.types import HALStatus
 from axis_os.services.base import IService, ServiceHealth, ServiceResult, sous_verrou
 from axis_os.store.sdk.manifest import Capability
 
+from . import effecteur
 from .prise import (
     CalibrationCouples, MesuresBras, ReglagesPrise, cibles_mains, distance_ideale,
     ecart_ligne_cg, efforts_valides, gain_coude, garde_plateau, hauteur_prise, main_retenue,
@@ -330,6 +331,13 @@ class ManipulationService(IService):
         # Raison du refus de toute prise mesurée (calibration des mains
         # ratée, voir prise.CalibrationMains) ; vide : prise permise.
         self.calibration_refus = ""
+        # Les mains du robot (effecteur.py) : les paumes caoutchouc, et leur
+        # prise entre les paumes, tant que appliquer_mains ne dit pas autre
+        # chose ; refus_mains : la raison de refuser toute prise (mains non
+        # déclarées, ou qui ne sont pas celles du robot), le reste du robot
+        # fonctionnant.
+        self.effecteur = effecteur.PAUMES_CAOUTCHOUC
+        self.refus_mains = ""
         self.raideur_active = False        # gains des poignets raidis (MesuresBras.raideur)
         # Articulations libérées pour la prise (lacet d'épaule, poignets) et
         # leur consigne d'avant : rendue en fin de prise, en douceur (LACHER).
@@ -5619,6 +5627,38 @@ class ManipulationService(IService):
         self._aller(Etat.PRESAISIE)
         return ServiceResult(ok=True)
 
+    @sous_verrou
+    def appliquer_mains(self, declare: Optional[str], articulations,
+                        essai_doigts: Optional[Callable[[], Optional[str]]] = None) -> str:
+        """Au démarrage : les mains déclarées au profil du robot (`declare`,
+        profil_robot.mains_declarees), vérifiées contre le robot
+        (effecteur.verifier : ses `articulations`, la réponse des doigts par
+        `essai_doigts`). Si elles correspondent, l'effecteur de la prise ;
+        sinon toute prise est refusée avec la raison (refus_mains), le reste
+        du robot fonctionne. Rend le texte, aussi écrit au journal."""
+        eff, texte = effecteur.verifier(declare, articulations, essai_doigts)
+        if eff is None:
+            self.refus_mains = f"mains : {texte} — manipulation refusée, le reste du robot fonctionne"
+            texte = self.refus_mains
+        else:
+            self.effecteur, self.refus_mains = eff, ""
+        self._noter(f"mains du robot : {texte}")
+        return texte
+
+    @property
+    def prise_impossible(self) -> str:
+        """Pourquoi ces mains ne prennent rien (commence par « mains ») ; vide :
+        la prise des paumes caoutchouc, entre les deux paumes, la seule encore
+        écrite. Le SDK la lit avant toute prise (CAPABILITY_MISSING)."""
+        if self.refus_mains:
+            return self.refus_mains
+        if self.effecteur is effecteur.PAUMES_CAOUTCHOUC:
+            return ""
+        if self.effecteur is effecteur.DEX3:
+            return ("mains Dex3-1 : leur prise (serrage, levage, doigts sous l'arête) n'existe pas "
+                    "encore (étape 3, docs/validation_dex3.md)")
+        return f"mains « {self.effecteur.type} » : aucune prise"
+
     @property
     def cap_a_recaler(self) -> Optional[float]:
         """Calibration de charge en attente : la masse de référence reposée
@@ -5724,6 +5764,10 @@ class ManipulationService(IService):
             return ServiceResult(ok=False, reason="service non démarré")
         if self.etat not in (Etat.LIBRE, Etat.PRET):
             return ServiceResult(ok=False, reason=f"occupé : {self.etat.name}")
+        sans = self.prise_impossible
+        if sans:
+            self.stats["refus"] += 1
+            return ServiceResult(ok=False, reason=f"prise refusée — {sans}")
         if self.cap_a_recaler is not None:
             # Une autre prise pendant le recalage du cap : jamais pesée comme
             # la masse de référence.

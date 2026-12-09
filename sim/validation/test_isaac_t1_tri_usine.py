@@ -203,7 +203,7 @@ def main():
     from banc_perception import EnregistreurImages
     from banc_prise import (
         CapteursContactIsaac, JugeContacts, chevauchements, demarrer_services, gains_prise,
-        objets_inconnus, preparer_scene, profil_robot_banc,
+        mains_du_banc, objets_inconnus, preparer_scene, profil_robot_banc,
     )
     from axis_os.services.profil_robot import ProfilRobotErreur, enregistrer, lire_profil
     from banc_vue_robot import VueRobot, coins
@@ -1068,6 +1068,11 @@ def main():
     sup = Superviseur(tri, list(sd.POSTES), sd.COULEURS, InterpreteurRegles())
     demarrer_services([("locomotion", loco), ("navigation", nav), ("manipulation", manip),
                        ("perception", perception)], journal=journaliser)
+    # Les mains du robot, déclarées à son profil et vérifiées par l'OS au démarrage
+    # (paumes caoutchouc : aucune articulation de doigt) ; sinon, prise refusée.
+    journaliser(f"[{sim_t[0]:7.1f}s] mains du robot : "
+                + mains_du_banc(manip, chemin_profil, robot_id, "paumes_caoutchouc", names,
+                                journal=journaliser))
 
     # ---- l'opérateur simulé -------------------------------------------------
     def poser_carton(c, xyz, lacet_deg=0.0):

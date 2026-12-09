@@ -7,6 +7,10 @@ robot, à la première mise en route : docs/PREMIERE_MISE_EN_ROUTE.md) ; sans
 elle, l'OS le dit et garde son comportement d'avant
 (ManipulationService.appliquer_calibration_charge).
 
+Il déclare aussi les mains du robot (entrée « mains » : {"type": …, "date": …},
+paumes_caoutchouc, dex3, pince ou aucune), que l'OS vérifie au démarrage contre
+le robot (manipulation/effecteur.py, ManipulationService.appliquer_mains).
+
 Écrit comme la carte du site (navigation/site_map.py) : un fichier temporaire
 dans le même dossier, puis os.replace — jamais un profil à moitié écrit.
 Illisible, d'un autre format ou d'un autre robot : ProfilRobotErreur ; on ne
@@ -15,7 +19,7 @@ devine pas, on ne repart pas d'un profil vide en écrasant l'ancien.
 import json
 import os
 import tempfile
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 FORMAT = "axis-profil-robot"
 
@@ -59,3 +63,12 @@ def enregistrer(chemin: str, robot_id: str, nom: str, donnees: Dict[str, Any]) -
             os.unlink(tmp)
         raise
     return doc
+
+
+def mains_declarees(profil: Dict[str, Any]) -> Optional[str]:
+    """Le type des mains déclarées au profil (son entrée « mains », écrite
+    par enregistrer avec sa date), ou None : rien de déclaré. Jamais deviné
+    (effecteur.verifier refuse alors toute prise)."""
+    mains = profil.get("mains")
+    t = mains.get("type") if isinstance(mains, dict) else None
+    return t if isinstance(t, str) else None
