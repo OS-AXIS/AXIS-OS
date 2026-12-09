@@ -937,12 +937,15 @@ def main():
                 charge_non_faite(raison_)
             return False
         if etat_charge["fin"] is None:
+            # Mains pas alignées sur la masse : reposée sans être pesée, la façade
+            # la reprend face à elle (manip.cap_a_recaler) ; pas finie avant.
             if manip.etat is Etat.ECHEC:
                 charge_non_faite(manip.raison)
-            elif manip.etat is Etat.LIBRE and sim_t[0] - etat_charge["lance"] > 1.0:
+            elif manip.etat is Etat.LIBRE and manip.cap_a_recaler is None \
+                    and sim_t[0] - etat_charge["lance"] > 1.0:
                 etat_charge["fin"] = sim_t[0]
-            elif sim_t[0] - etat_charge["lance"] > 60.0:
-                charge_non_faite(f"non finie en 60 s ({manip.etat.name})")
+            elif sim_t[0] - etat_charge["lance"] > 180.0:
+                charge_non_faite(f"non finie en 180 s ({manip.etat.name})")
             return False
         if manip.etat is not Etat.LIBRE and sim_t[0] - etat_charge["fin"] < 10.0:
             return False                             # bras revenus en posture de port

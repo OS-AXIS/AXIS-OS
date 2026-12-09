@@ -2690,6 +2690,58 @@ class ManipulationService(IService):
         self._calibration_en_cours = None
         self._noter(f"calibration de charge non faite ({raison}) : gains d'avant gardés")
 
+    def _mains_alignees_calibration(self) -> bool:
+        """Avant la pesée de la masse de référence : les points de contact des
+        deux mains mesurées (repère du bassin) à ecart_mains_calibration_m
+        près l'un de l'autre, en profondeur et en hauteur (bras symétriques :
+        le partage moitié-moitié de prise.gain_coude est sûr). Sinon, la
+        masse est reposée sans être pesée et la calibration attend que l'app
+        tourne le robot face à elle (cap_a_recaler) et la reprenne
+        (calibrer_charge) ; au-delà de recalages_calibration_max, refus, gains
+        d'avant gardés. Rend True si on peut peser."""
+        r, cal = self.r, self._calibration_en_cours
+        try:
+            g, d = self._contacts_bassin()
+            dx, dz, dy = float(d[0] - g[0]), float(d[2] - g[2]), float(g[1] - d[1])
+        except Exception:                 # noqa: BLE001 — angles illisibles
+            dx = dz = dy = math.nan
+        if not (math.isfinite(dx) and math.isfinite(dz) and dy > 0.0):
+            self._reposer("calibration de charge impossible : points de contact des mains "
+                          "illisibles avant la pesée ; gains d'avant gardés")
+            return False
+        e = r.ecart_mains_calibration_m
+        ecart = (f"points de contact des mains à {100 * dx:+.1f} cm l'un de l'autre en "
+                 f"profondeur, {100 * dz:+.1f} cm en hauteur (au plus {100 * e:g})")
+        if abs(dx) <= e and abs(dz) <= e:
+            self._noter(f"calibration de charge : {ecart} : bras symétriques, masse pesée")
+            return True
+        if cal["recalages"] >= r.recalages_calibration_max:
+            self._reposer(f"calibration de charge refusée : {ecart}, encore après "
+                          f"{cal['recalages']} recalage(s) du cap — masse de référence de travers "
+                          f"sur la table ? ; gains d'avant gardés")
+            return False
+        # De combien tourner (sens trigonométrique) : le lacet de la masse dans
+        # le repère du bassin, celui de la prise planifiée ; à défaut, celui de
+        # la ligne des contacts (main droite plus loin : masse tournée à gauche ;
+        # 25 % de trop sur le robot simulé, les contacts pas sur une normale).
+        lacet = (self._plan or {}).get("lacet")
+        psi = float(lacet) if lacet is not None and math.isfinite(lacet) else math.atan2(dx, dy)
+        self._calibration_finie = True            # reposée, puis bras au port (LACHER)
+        pourquoi = self._redescendre()
+        if pourquoi:
+            self._calibration_finie = False
+            self._abandonner_calibration(f"{ecart} ; repose impossible : {pourquoi}")
+            self._interrompre_port(f"masse de référence : repose impossible : {pourquoi}")
+            self._tenir_ici()
+            return False
+        cal["recalages"] += 1
+        cal["recaler"] = psi
+        self._noter(f"calibration de charge : {ecart} : bras pas symétriques, le poids partagé "
+                    f"moitié-moitié ne serait pas sûr — masse reposée sans être pesée ; le robot "
+                    f"à {math.degrees(psi):+.1f}° d'elle : cap à recaler sur elle, puis la "
+                    f"reprendre (recalage {cal['recalages']}/{r.recalages_calibration_max})")
+        return False
+
     def _gains_coudes(self, releves: list,
                       poids_n: float) -> Union[Dict[str, Tuple[float, float, float]], str]:
         """Gains des couples estimés des coudes d'après les relevés
@@ -2884,6 +2936,8 @@ class ManipulationService(IService):
         if not confirme and self._horloge() - self._t0 - duree < p.attente_confirmation_s:
             return
         if confirme:
+            if self._calibration_en_cours is not None and not self._mains_alignees_calibration():
+                return
             self._t_attente_serrage = self._horloge()
             self._hist_charge.clear()
             # La pesée ne compte que les lectures qui suivent la confirmation.
@@ -5565,6 +5619,15 @@ class ManipulationService(IService):
         self._aller(Etat.PRESAISIE)
         return ServiceResult(ok=True)
 
+    @property
+    def cap_a_recaler(self) -> Optional[float]:
+        """Calibration de charge en attente : la masse de référence reposée
+        sans être pesée, les mains pas alignées sur elle ; de combien (rad,
+        sens trigonométrique) tourner le robot pour lui faire face, avant de
+        la reprendre (calibrer_charge). None sinon."""
+        cal = self._calibration_en_cours
+        return None if cal is None else cal.get("recaler")
+
     @sous_verrou
     def calibrer_charge(self, objet: Objet, masse_kg: float,
                         enregistrer: Optional[Callable[[dict], None]] = None) -> ServiceResult:
@@ -5574,7 +5637,11 @@ class ManipulationService(IService):
         posée là où l'on prend un carton. Elle est prise comme un carton
         (prendre : la prise de T1), levée et pesée bras immobiles, plus
         longtemps (ReglagesPrise.lectures_calibration_charge), puis reposée là
-        où elle a été prise, ni serrée plus, ni portée. Son poids, partagé
+        où elle a été prise, ni serrée plus, ni portée. Pesée seulement les
+        mains alignées sur elle (ReglagesPrise.ecart_mains_calibration_m) ;
+        sinon reposée sans être pesée, la calibration en attente : l'app
+        tourne le robot de cap_a_recaler, face à elle, et la reprend par un
+        nouvel appel (mêmes arguments). Son poids, partagé
         moitié-moitié entre les deux mains, donne le gain du couple estimé de
         chaque coude (prise.gain_coude), appliqué aussitôt (gains_couples) et
         passé à `enregistrer` avec sa date (le profil du robot :
@@ -5591,10 +5658,17 @@ class ManipulationService(IService):
             return ServiceResult(ok=False, reason=(
                 "calibration de charge refusée — il faut les couples estimés des bras, et "
                 "fiables (calibration des couples)"))
-        avant = (dict(self.gains_couples), self.calibration_charge)
-        self._calibration_en_cours = {"masse_kg": float(masse_kg), "enregistrer": enregistrer,
-                                      "avant": avant}
-        self.gains_couples = {}           # la masse pesée sur les couples bruts
+        cal = self._calibration_en_cours
+        if cal is not None and cal.get("recaler") is not None:
+            # Reprise après le recalage du cap (cap_a_recaler) : les gains
+            # d'avant et le compte des recalages gardés.
+            cal.update(masse_kg=float(masse_kg), enregistrer=enregistrer, recaler=None)
+            avant = cal["avant"]
+        else:
+            avant = (dict(self.gains_couples), self.calibration_charge)
+            self._calibration_en_cours = {"masse_kg": float(masse_kg), "enregistrer": enregistrer,
+                                          "avant": avant, "recalages": 0, "recaler": None}
+            self.gains_couples = {}           # la masse pesée sur les couples bruts
         res = self.prendre(objet)
         if not res.ok:
             self.gains_couples, self.calibration_charge = avant
@@ -5650,6 +5724,10 @@ class ManipulationService(IService):
             return ServiceResult(ok=False, reason="service non démarré")
         if self.etat not in (Etat.LIBRE, Etat.PRET):
             return ServiceResult(ok=False, reason=f"occupé : {self.etat.name}")
+        if self.cap_a_recaler is not None:
+            # Une autre prise pendant le recalage du cap : jamais pesée comme
+            # la masse de référence.
+            self._abandonner_calibration("une autre prise demandée pendant le recalage du cap")
         # Prise mesurée : les bras iront eux-mêmes aux faces de l'objet ; on
         # exige les mains à sa hauteur (condition de l'exemption, inchangée)
         # et qu'il soit à portée. En boucle ouverte : entre les mains.
