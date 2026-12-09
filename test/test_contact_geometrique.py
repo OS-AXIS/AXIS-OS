@@ -14,10 +14,14 @@ ressort autour de sa consigne ; `poignets_cedent` reproduit ce cas (lacet
 d'épaule, coude et poignets assouplis de `souplesse_poignets` : ils plient,
 et le couple du roulis monte peu) ; la raideur demandée par l'OS
 (MesuresBras.raideur) les double, plafonnée au plus grand gain du pilote.
+
+Horloge simulée : le test fait lui-même chaque pas du robot (start(fil=False)),
+rien ne dépend plus de la charge de la machine (à 2 fois le temps réel, une
+pesée sous charge manquait de lectures : 1 échec sur 5 à 11°, sur main). Les
+attentes sont celles d'avant, en temps du robot (ECHELLE, l'ancien time_scale).
 """
 import math
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -40,14 +44,28 @@ def section(t):
     print(f"\n{'=' * 66}\n  {t}\n{'=' * 66}")
 
 
+ECHELLE = 2.0
+
+
+def avancer(r, duree, fini=lambda: False):
+    """`duree` secondes d'avant (ECHELLE fois plus en temps du robot), pas
+    après pas, ou jusqu'à `fini()`, regardé avant chaque pas."""
+    t0 = r.horloge_test[0]
+    while not fini() and r.horloge_test[0] - t0 < duree * ECHELLE:
+        r.horloge_test[0] += r._dt
+        r.pas()
+
+
 def robot(objets=True, y=0.0, lacet_deg=0.0, cedent=True, souplesse=0.25, x=0.30):
+    t = [0.0]
     r = SimulatedRobot(objects=[SimulatedObject("carton", (x, y, 0.90),
                                                 lacet=math.radians(lacet_deg))] if objets else [],
-                       time_scale=2.0)
-    r.__enter__()
+                       horloge=lambda: t[0])
+    r.horloge_test = t
+    r.start(fil=False)
     r.poignets_cedent = cedent
     r.souplesse_poignets = souplesse
-    time.sleep(0.2)
+    avancer(r, 0.2)
     return r
 
 
@@ -56,11 +74,15 @@ def prendre(r, objet, reglages=None, jusqua=(Etat.TENU, Etat.ECHEC), duree=15.0)
     if reglages is not None:
         m.r = reglages
     m.prendre(objet)
-    etats, t0 = [], time.monotonic()
-    while m.etat not in jusqua and time.monotonic() - t0 < duree:
+    etats = []
+
+    def fini():
+        if m.etat in jusqua:
+            return True
         if not etats or etats[-1] is not m.etat:
             etats.append(m.etat)
-        time.sleep(0.005)
+        return False
+    avancer(r, duree, fini)
     etats.append(m.etat)
     return etats
 
@@ -205,16 +227,14 @@ m = r.manipulation
 check("Prise tenue : gains raidis pendant le port", r.raideur_active
       and r.changements_raideur == [True])
 m.poser(0.70)
-t0 = time.monotonic()
-while m.etat is not Etat.LIBRE and time.monotonic() - t0 < 10:
-    time.sleep(0.01)
+avancer(r, 10, lambda: m.etat is Etat.LIBRE)
 check("Dépôt fini : gains normaux", not r.raideur_active
       and r.changements_raideur == [True, False], str(r.changements_raideur))
 r.__exit__(None, None, None)
 r = robot()
 prendre(r, CARTON)
 r.hal.emergency_stop_all()
-time.sleep(0.3)
+avancer(r, 0.3)
 check("Arrêt d'urgence, carton tenu : gains normaux aussitôt", r.hal.estop_active
       and not r.raideur_active and r.manipulation.stats.get("raideur_rendue_urgence") == 1,
       str(r.changements_raideur))
@@ -222,7 +242,7 @@ r.__exit__(None, None, None)
 r = robot()
 prendre(r, CARTON, jusqua=(Etat.SERRAGE, Etat.ECHEC))
 r.manipulation.reinitialiser(large=True)
-time.sleep(0.1)
+avancer(r, 0.1)
 check("Prise interrompue (reinitialiser) : gains normaux", not r.raideur_active)
 r.__exit__(None, None, None)
 
