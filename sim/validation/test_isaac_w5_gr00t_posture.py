@@ -108,6 +108,7 @@ def main():
     )
     from axis_os.services.manipulation.cinematique import ModeleBras
     from axis_os.services.manipulation.estimation import HauteurBassin
+    from dataclasses import replace
     from axis_os.services.manipulation.prise import CalibrationMains, MesuresBras, ReglagesPrise
     from axis_os.services.profil_robot import ProfilRobotErreur, lire_profil
     from axis_os.services.manipulation.service import (
@@ -242,8 +243,10 @@ def main():
         arret_urgence=lambda: hal.estop_active,
         commandables=tuple(adapt.pose_bras),
         vers_bassin=vers_robot)
+    # Mains à plat sur les faces, comme T1 (docs/validation_dex3.md §9.6).
     manip = ManipulationService(adapt.pose_bras, mains, vers_robot,
                                 lambda: manip.objet_entre_les_mains(),
+                                reglages=replace(ReglagesPrise(), mains_a_plat=True),
                                 horloge=lambda: sim_t[0], mesures=mesures_bras,
                                 journal=lambda m: print(f"  [{sim_t[0]:6.1f}s] {m}", flush=True))
     # Services démarrés comme dans T1 (banc_prise.demarrer_services) : sans

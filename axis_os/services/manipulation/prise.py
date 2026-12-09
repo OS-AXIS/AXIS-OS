@@ -56,6 +56,27 @@ class ReglagesPrise:
     # pivoté autour de la ligne des mains. À confirmer par les points de
     # contact PhysX relevés désormais par le banc (t1_prise.csv).
     contact_main_m: float = 0.11
+    # Mains à plat sur les faces (essai W8 du 9 décembre 2026,
+    # docs/validation_dex3.md §9, docs/validation_port_carton.md §30). La
+    # cinématique inverse de la prise ne résout que tangage, roulis d'épaule
+    # et coude ; les poignets, laissés à leur graine, ne compensaient pas le
+    # roulis d'épaule : au serrage du T1, la main caoutchouc touchait la face
+    # inclinée de 12° (robot simulé, même cinématique). Un contact de biais
+    # touche par un bout et ne retient presque rien en rotation (0,012 N·m au
+    # T1) ; posée à plat, la même main retient 0,357 N·m à 8,8 N (W8). Vrai :
+    # au plan, les poignets et le lacet d'épaule qui posent chaque main à plat
+    # (la plus petite rotation de sa paume, son point de contact gardé),
+    # commandés dès le placement, en douceur, et rendus au lâcher ; puis,
+    # pendant la fermeture, le serrage et le levage, le roulis du poignet
+    # garde la paume COMMANDÉE à plat (le serrage tourne encore le roulis
+    # d'épaule, ~2,5° de plus au robot simulé), au plus pas_a_plat_rad par
+    # consigne ; sans poignets commandables (HAL 23 DOF), sans effet.
+    # Faux par défaut tant que l'essai GPU ne l'a pas validé : la géométrie des
+    # bras change, et avec elle trois tests existants du robot simulé (pesée
+    # sans calibration, desserrage, dépose en limite de portée), à revoir avec
+    # accord ; les bancs Isaac T1 et de posture l'activent.
+    mains_a_plat: bool = False
+    pas_a_plat_rad: float = 0.01
     # Chaque main, à l'écart de sa face perçue avant de fermer. L'ouverture
     # dépasse l'erreur de position acceptée (`recalage_max_m`) d'au moins
     # `marge_ouverture_m` : sinon la main pourrait reposer déjà sur un carton

@@ -3,9 +3,9 @@ W8, jeu « orientation », sans GPU (docs/validation_dex3.md §9.4 ;
 sim/validation/banc_torsion.py, cas_orientation) :
 
   1. l'orientation de la main caoutchouc au serrage du T1 (MAIN_T1) est bien
-     celle que l'OS donne : la prise de test_prise_pendule rejouée dans le
-     robot simulé, qui partage sa cinématique ; sa paume est inclinée de 12°
-     sur le flanc ;
+     celle que l'OS donnait aux essais T1 (avant ReglagesPrise.mains_a_plat) :
+     la prise de test_prise_pendule rejouée dans le robot simulé, qui partage
+     sa cinématique ; sa paume est inclinée de 12° sur le flanc ;
   2. les montages : à plat, comme au T1, redressée (la normale sur celle du
      flanc, le reste gardé), inclinée de 3 et 6° dans le sens du T1 et de 3° à
      l'opposé, en lacet ; la paume Dex3-1 à plat et inclinée ; des rotations,
@@ -20,6 +20,7 @@ import io
 import math
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -51,7 +52,7 @@ def angle_deg(u, v):
     return math.degrees(math.acos(max(-1.0, min(1.0, float(np.dot(u, v))))))
 
 
-section("1. La main caoutchouc au serrage du T1, dans le robot simulé")
+section("1. La main caoutchouc au serrage du T1 (l'OS des essais), dans le robot simulé")
 t = [0.0]
 h = 0.20
 z = 0.80 + h / 2.0
@@ -59,6 +60,7 @@ r = SimulatedRobot(objects=[SimulatedObject("carton", (0.41, 0.0, z), size=(0.24
                    horloge=lambda: t[0], contact_main_m=0.11, poignets_29dof=True)
 r.start(fil=False)
 m = r.manipulation
+m.r = replace(m.r, mains_a_plat=False)          # l'OS des essais T1
 au_serrage = {}
 with contextlib.redirect_stdout(io.StringIO()):
     for _ in range(20):
