@@ -10,6 +10,22 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### Mains Dex3-1, étape 2 : le profil déclare les mains, l'OS les vérifie, la prise dépend de l'effecteur
+
+- Profil du robot : entrée `mains` (`paumes_caoutchouc`, `dex3`, `pince`, `aucune`),
+  relue par `profil_robot.mains_declarees` (rien : `None`, jamais deviné).
+- `ManipulationService.appliquer_mains` (au démarrage) et `effecteur.verifier` :
+  la déclaration contre le robot (articulations des doigts présentes ou absentes,
+  réponse des doigts par `dex3.essai_reponse`) ; sinon toute prise refusée avec
+  la raison (`refus_mains`), le reste du robot fonctionne. `effecteur.Effecteur` :
+  ce que chaque main sait faire (serrer entre paumes, envelopper, pincer,
+  toucher, force max par doigt).
+- `prendre()` selon l'effecteur : les paumes caoutchouc, défaut, inchangées ;
+  Dex3-1 refusée jusqu'à sa prise (étape 3). `prise_impossible` lu par `pick()`
+  avant toute planification : `CAPABILITY_MISSING`, jamais `OUT_OF_REACH`.
+- Bancs T1, W5 et W6 : leurs mains déclarées et vérifiées au démarrage
+  (`banc_prise.mains_du_banc`). Détail dans docs/validation_dex3.md, §6.
+
 ### Mains Dex3-1, étape 1 : le G1 avec mains Dex3-1 au banc Isaac
 
 - Variante `29dof_dex3` (`build_g1_joint_definitions`, `UnitreeG1HAL`,

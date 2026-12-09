@@ -1163,6 +1163,11 @@ class RobotContext:
         if manip is None:
             return refused("REFUSED", RefusalCode.CAPABILITY_MISSING,
                            "pas de service de manipulation sur ce robot")
+        impossible = getattr(manip, "prise_impossible", "")
+        if impossible:
+            # Les mains du robot (ManipulationService.appliquer_mains) : avant de
+            # planifier quoi que ce soit, jamais un OUT_OF_REACH trompeur.
+            return refused("REFUSED", RefusalCode.CAPABILITY_MISSING, impossible)
         occupe = self._bras_occupes(sauf="manipulation")
         if occupe:
             return refused("REFUSED", RefusalCode.BUSY, occupe)

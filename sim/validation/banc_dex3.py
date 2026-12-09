@@ -88,13 +88,16 @@ class HorsLimites:
 
 
 def verdict(chute: Optional[str], parcouru_m: float, ecarts_poses: Mapping[str, float],
-            refus_garde_fou: int, hors_limites: HorsLimites) -> Tuple[bool, List[str]]:
+            refus_garde_fou: int, hors_limites: HorsLimites,
+            mains: str = "") -> Tuple[bool, List[str]]:
     """Le banc passe si le robot ne tombe pas, marche ses DISTANCE_M, que ses
     mains atteignent les poses ouverte puis fermée (chaque doigt à
     TOLERANCE_POSE_RAD de sa consigne), sans aucune consigne refusée par le
     garde-fou ni rien hors des limites de l'URDF. `ecarts_poses` : {pose :
-    écart max des doigts (rad)}. Rend (passé, raisons de l'échec)."""
-    raisons = []
+    écart max des doigts (rad)} ; `mains` : pourquoi la vérification des
+    mains au démarrage a échoué (vide : vérifiées). Rend (passé, raisons de
+    l'échec)."""
+    raisons = [f"mains : {mains}"] if mains else []
     if chute:
         raisons.append(f"chute {chute}")
     if parcouru_m < DISTANCE_M - 0.05:

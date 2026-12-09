@@ -148,6 +148,32 @@ def tables_t1(world) -> List[str]:
     return [f"scène T1 : {1 + len(sd.TABLES_DEPOSE)} tables, {len(sd.ETAGERES)} étagères"]
 
 
+def mains_du_banc(manip, chemin: str, robot_id: str, mains: str, articulations,
+                  essai_doigts=None, journal: Callable[[str], None] = print) -> str:
+    """Les mains du robot du banc : déclarées à son profil, celles que le banc
+    a posées (`mains` : paumes_caoutchouc ou dex3 ; un même robot du banc,
+    une graine, change de mains d'un banc à l'autre, et le journal le dit),
+    puis vérifiées par l'OS au démarrage, contre les `articulations` du robot
+    et la réponse des doigts (ManipulationService.appliquer_mains). Rend ce
+    que l'OS en dit."""
+    from datetime import datetime, timezone
+    from axis_os.services.profil_robot import (
+        ProfilRobotErreur, enregistrer, lire_profil, mains_declarees,
+    )
+    try:
+        avant = mains_declarees(lire_profil(chemin, robot_id))
+        if avant != mains:
+            enregistrer(chemin, robot_id, "mains", {
+                "type": mains, "date": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+            journal(f"profil du robot du banc : mains déclarées « {mains} » (celles du banc"
+                    + (f", à la place de « {avant} »)" if avant else ")"))
+        declare = mains
+    except ProfilRobotErreur as e:
+        journal(f"profil du robot illisible ({e}) : mains non déclarées")
+        declare = None
+    return manip.appliquer_mains(declare, articulations, essai_doigts)
+
+
 def demarrer_services(services, journal: Callable[[str], None] = print) -> None:
     """Démarre les services de l'OS du banc (locomotion, manipulation,
     perception…), dans l'ordre donné, et le dit au journal : un banc qui
