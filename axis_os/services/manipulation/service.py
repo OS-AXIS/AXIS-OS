@@ -449,12 +449,50 @@ class ManipulationService(IService):
     def _ecrire_q(self, q: Dict[str, float]) -> None:
         """Écrit une consigne articulation par articulation (prise mesurée) ;
         les articulations libérées pour la prise que `q` ne donne pas gardent
-        leur consigne."""
+        leur consigne. Mains à plat (_aplatir) pendant la fermeture, le
+        serrage et le levage."""
+        q = self._aplatir(q)
         garde = {j: self._q[j] for j in self._libres0 if j in self._q and j not in q}
         self._q = {**garde, **{j: float(v) for j, v in q.items()}}
         self._tangage_courant = self._q.get("left_shoulder_pitch_joint", self._tangage_courant)
         self._roulis_courant = self._q.get("left_shoulder_roll_joint", self._roulis_courant)
         self._bras.update(self._q)
+
+    # États où le roulis du poignet garde la paume commandée à plat.
+    _A_PLAT = (Etat.FERMETURE, Etat.SERRAGE, Etat.LEVAGE)
+
+    def _aplatir(self, q: Dict[str, float]) -> Dict[str, float]:
+        """`q`, le roulis de chaque poignet tourné vers la paume COMMANDÉE à
+        plat sur sa face (ReglagesPrise.mains_a_plat), au plus pas_a_plat_rad
+        depuis sa consigne d'avant :
+        la rotation autour de son axe, le long de l'avant-bras, qui rapproche
+        le plus la normale de la paume de celle de la face. Le point de
+        contact, sur l'axe de la main, ne bouge presque pas. Seulement
+        pendant la fermeture, le serrage et le levage d'un plan à plat."""
+        plan = self._plan
+        if (not self.r.mains_a_plat or self.etat not in self._A_PLAT or not plan
+                or not plan.get("poignets")):
+            return q
+        n = np.array([-math.sin(plan["lacet"]), math.cos(plan["lacet"]), 0.0])
+        sortie = dict(q)
+        for cote, s in (("left", -1.0), ("right", 1.0)):
+            j = f"{cote}_wrist_roll_joint"
+            if j not in sortie:
+                continue
+            chaine = self._chaine(cote)
+            base = {**self._fixes, **sortie}
+            a = chaine.jacobienne(base, [j], rotation=True)[3:, 0]
+            _, rot = chaine.pose(base)
+            paume, vise = s * rot[:, 1], s * n
+            u, v = paume - float(paume @ a) * a, vise - float(vise @ a) * a
+            vise_j = sortie[j] + math.atan2(float(np.cross(u, v) @ a), float(u @ v))
+            # Au plus pas_a_plat_rad depuis la consigne d'avant (le levage
+            # repart à chaque pas des angles du serrage).
+            prec = self._q.get(j, sortie[j])
+            pas = max(-self.r.pas_a_plat_rad, min(self.r.pas_a_plat_rad, vise_j - prec))
+            bas, haut = chaine.bornes[j]
+            sortie[j] = min(haut, max(bas, prec + pas))
+        return sortie
 
     def _interp_q(self, duree: float) -> Tuple[Dict[str, float], bool]:
         """Consigne qui va linéairement de `_q_de` à `_q_vers` en `duree`."""
@@ -872,13 +910,19 @@ class ManipulationService(IService):
                            f"{100 * r.bord_face_m:.0f} cm au moins sous son arête)")
         prise = centre + np.array([0.0, 0.0, dz])
         self._fixes = self._articulations_fixes()
-        q_ouvert, ouvert, touche = self._ouvert_pendule(prise, objet.largeur, lacet,
-                                                        self._graine(self._q))
+        graine = self._graine(self._q)
+        # Mains à plat sur les faces (ReglagesPrise.mains_a_plat) : lacet
+        # d'épaule et poignets choisis ici, commandés dès le placement.
+        poignets = (self._poignets_a_plat(prise, objet.largeur, lacet, graine)
+                    if r.mains_a_plat else {})
+        graine = {**graine, **poignets}
+        q_ouvert, ouvert, touche = self._ouvert_pendule(prise, objet.largeur, lacet, graine)
         q_contact, _ = resoudre(modele, *cibles_mains(prise, objet.largeur, lacet,
-                                                     r.demi_main_m), self._graine(self._q))
+                                                     r.demi_main_m), graine)
         q_vide, _ = resoudre(modele, *cibles_mains(prise, objet.largeur, lacet,
-                                                  r.demi_main_m - r.penetration_max_m),
-                             self._graine(self._q))
+                                                  r.demi_main_m - r.penetration_max_m), graine)
+        if poignets and None not in (q_ouvert, q_contact, q_vide):
+            q_ouvert, q_contact, q_vide = ({**poignets, **q} for q in (q_ouvert, q_contact, q_vide))
         if q_ouvert is None or q_contact is None or q_vide is None:
             return False, (f"hors de portée des bras : objet à {centre[0]:.2f} m devant le "
                            f"bassin et {centre[2]:+.2f} m en hauteur, les mains n'atteignent "
@@ -906,12 +950,72 @@ class ManipulationService(IService):
         if ecart:
             return False, f"prise refusée — {ecart} au contact prévu"
         self._visee = None
+        if poignets:
+            self._noter(f"mains à plat : {self._texte_a_plat(q_contact, lacet)}")
         self._plan = {"centre": centre, "prise": prise, "lacet": lacet, "q_ouvert": q_ouvert,
+                      "poignets": poignets,
                       "q_contact": q_contact, "q_vide": q_vide, "largeur": objet.largeur,
                       "garde": garde, "bord": bord, "cap_bord": cap_bord,
                       "cibles": cibles_mains(ouvert, objet.largeur, lacet,
                                              r.demi_main_m + r.jeu_ouverture_m)}
         return True, ""
+
+    # Tangage, roulis d'épaule et coude : ce que résout la cinématique de la prise.
+    _POSITION = frozenset(f"{c}_{a}" for c in ("left", "right")
+                          for a in ("shoulder_pitch_joint", "shoulder_roll_joint", "elbow_joint"))
+
+    def _inclinaisons(self, q: Dict[str, float], lacet: float) -> Dict[str, Tuple[float, np.ndarray]]:
+        """Pour chaque main aux angles `q` : (angle en degrés entre la normale
+        de sa paume et celle de sa face, la rotation la plus petite qui l'y
+        mettrait, vecteur rotation)."""
+        n = np.array([-math.sin(lacet), math.cos(lacet), 0.0])   # de l'objet vers la main gauche
+        sortie = {}
+        for cote, s in (("left", -1.0), ("right", 1.0)):
+            _, rot = self._chaine(cote).pose({**self._fixes, **q})
+            paume, vise = s * rot[:, 1], s * n          # paume caoutchouc : -y à gauche, +y à droite
+            axe = np.cross(paume, vise)
+            angle = math.atan2(float(np.linalg.norm(axe)), float(paume @ vise))
+            sortie[cote] = (math.degrees(angle),
+                            axe / max(1e-12, float(np.linalg.norm(axe))) * angle)
+        return sortie
+
+    def _texte_a_plat(self, q: Dict[str, float], lacet: float) -> str:
+        incl = self._inclinaisons(q, lacet)
+        return (", ".join(f"{j} {math.degrees(v):+.1f}°" for j, v in sorted(q.items())
+                          if j not in self._POSITION and j in self._BRAS_COTE["left"]
+                          + self._BRAS_COTE["right"])
+                + f" ; paumes à {incl['left'][0]:.1f} et {incl['right'][0]:.1f}° de leurs faces "
+                  f"au contact prévu")
+
+    def _poignets_a_plat(self, prise: np.ndarray, largeur: float, lacet: float,
+                         graine: Dict[str, float]) -> Dict[str, float]:
+        """Les articulations des bras hors tangage, roulis d'épaule et coude
+        (lacet d'épaule, poignets) qui posent chaque main à plat sur sa face
+        là où la fermeture la fera toucher (ReglagesPrise.mains_a_plat ; la
+        fermeture ne tourne que le roulis d'épaule, depuis les mains ouvertes
+        de _ouvert_pendule : _touche) : la plus petite rotation qui met la
+        normale de sa paume sur celle de la face, son point de contact gardé
+        (_vers_pose) ; deux passes. {} si les poignets ne sont pas commandés,
+        ou si un bras n'y arrive pas : les mains restent alors comme les bras
+        les amènent."""
+        if any(len(self._commandables(c)) < 6 for c in self._ROULIS):
+            return {}
+        poignets: Dict[str, float] = {}
+        for _ in range(2):
+            g = {**graine, **poignets}
+            q_ouvert, _, _ = self._ouvert_pendule(prise, largeur, lacet, g)
+            q = None if q_ouvert is None else self._touche(q_ouvert, prise, largeur, lacet, g)
+            if q is None:
+                return {}
+            for cote, (_, rv) in self._inclinaisons(q, lacet).items():
+                p, rot = self._chaine(cote).pose({**self._fixes, **q})
+                q2 = self._vers_pose(q, cote, p, _matrice_rotation(rv) @ rot)
+                if q2 is None:
+                    return {}
+                q = q2
+            poignets = {j: q[j] for c in self._ROULIS for j in self._commandables(c)
+                        if j not in self._POSITION}
+        return poignets
 
     def _ouvert_pendule(self, prise: np.ndarray, largeur: float, lacet: float,
                         graine: Dict[str, float]
@@ -957,8 +1061,21 @@ class ManipulationService(IService):
         négatif si elles avancent). None si le roulis n'y suffit pas dans ses
         bornes (la fermeture irait alors vers q_vide, tout le bras)."""
         n = np.array([-math.sin(lacet), math.cos(lacet), 0.0])
+        q = self._touche(q_ouvert, prise, largeur, lacet, graine)
+        if q is None:
+            return None
+        z = [self._chaine(cote).main(q) for cote in self._ROULIS]
+        e = np.asarray(prise, dtype=float) - sum(z) / len(z)
+        return e - float(e @ n) * n
+
+    def _touche(self, q_ouvert: Dict[str, float], prise: np.ndarray, largeur: float,
+                lacet: float, graine: Dict[str, float]) -> Optional[Dict[str, float]]:
+        """Les angles où la fermeture (le seul roulis d'épaule) amène chaque
+        main des angles `q_ouvert` jusqu'à sa face (voir _chute_fermeture),
+        complétés de `graine` ; None si le roulis n'y suffit pas."""
+        n = np.array([-math.sin(lacet), math.cos(lacet), 0.0])
         base = {**graine, **q_ouvert}
-        z = []
+        sortie = dict(base)
         for k, (cote, j) in enumerate(self._ROULIS.items()):
             chaine = self._chaine(cote)
             signe = 1.0 if k == 0 else -1.0
@@ -975,11 +1092,8 @@ class ManipulationService(IService):
             for _ in range(40):
                 m = (a + b) / 2.0
                 a, b = (m, b) if ecart(m) > 0.0 else (a, m)
-            q2 = dict(base)
-            q2[j] = b
-            z.append(chaine.main(q2))
-        e = np.asarray(prise, dtype=float) - sum(z) / len(z)
-        return e - float(e @ n) * n
+            sortie[j] = b
+        return sortie
 
     def _echouer(self, raison: str) -> None:
         """Échec de la prise mesurée : on ne bouge plus (la consigne reste
@@ -1411,6 +1525,13 @@ class ManipulationService(IService):
 
     def _vers_placement(self, q: Dict[str, float], duree: float) -> None:
         self._q_de, self._q_vers = dict(self._q), dict(q)
+        # Une articulation que la prise ne commandait pas encore (poignets des
+        # mains à plat) part de sa consigne actuelle, jamais d'un saut, et
+        # reviendra à elle au lâcher (_libres0).
+        for j in q:
+            if j not in self._q:
+                self._q_de[j] = self._libres0.setdefault(
+                    j, float(self._bras.get(j, self._fixes.get(j, 0.0))))
         self._aller(Etat.PLACEMENT)
         self._t_phase = duree
 

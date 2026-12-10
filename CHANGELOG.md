@@ -10,14 +10,38 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### Mains posées à plat, W8 « orientation », prise Dex3-1 D (essais W8 et W7 du 9/12)
+
+- W8 (9/12, 19 h 19) : les rayons de torsion ne changent rien ; un contact étalé retient
+  (plaque 0,638 N·m, paume Dex3-1 0,531, main caoutchouc 0,357 à 8,8 N, posées à plat),
+  un point rien. Au T1, l'OS posait la main caoutchouc inclinée de 12,3° sur le flanc
+  (poignets laissés à leur graine) : elle touchait par un bout. La conclusion du §27.2
+  sur les paumes caoutchouc est à revoir (docs/validation_port_carton.md §30).
+- `ReglagesPrise.mains_a_plat`, `pas_a_plat_rad` : au plan de la prise, les poignets et
+  le lacet d'épaule qui posent chaque main à plat (`_vers_pose`), commandés en douceur
+  dès le placement et rendus une fois le carton posé ; pendant la fermeture, le serrage
+  et le levage, le roulis du poignet garde la paume commandée à plat. Robot simulé :
+  paume commandée à moins de 0,1° (11,8° sans), mesurée à 2,4° au plus. **Faux par
+  défaut** (trois tests existants du robot simulé en dépendent) ; activé par les bancs
+  Isaac T1 et de posture.
+- W8, jeu « orientation » (`lancer_posture.sh --contact`) : la main caoutchouc à plat,
+  comme au T1, redressée, inclinée de 3 et 6° ; la paume Dex3-1 à plat et inclinée.
+- `dex3.PRISES["D"]` : la paume posée comme A et les bouts de l'index et du majeur
+  appuyés sur le flanc devant elle (~3,5 N chacun) ; W7 la mesure avec A, A', C. W7 tient
+  le carton levé 2 s et le juge arrêté (0,5°/s, 3° au plus) avant l'essai de couple :
+  1° au levage ne vaut plus 0 (le balancement d'un pendule qui s'arrête).
+- Docs : docs/validation_dex3.md §9, docs/validation_port_carton.md §30.
+
 ### Mains Dex3-1 : torsion des contacts, prise C (trépied), couples des doigts (essai W7 du 9/12)
 
 - Banc minimal W8 (`lancer_posture.sh --torsion`, sans robot) : le frottement de
   torsion de PhysX mesuré (plaque, sphère, paume Dex3-1, main caoutchouc ; sans rayon,
-  avec), son facteur et sa règle écrits pour W7. PhysX ne retient rien en torsion sur
-  un contact à un seul point d'ancrage sans `minTorsionalPatchRadius` (SDK 5.3).
-- Rayons de torsion réalistes et prudents posés sur les mains (`banc_torsion` :
-  paume Dex3-1 3 mm, bouts des doigts 0,5 mm, main caoutchouc 0,5 mm) : W7, T1, posture.
+  avec), son facteur et sa règle écrits pour W7. Mesuré le 9/12 : les rayons de
+  torsion ne changent rien dans Isaac Sim 6.1 ; un contact à un seul point ne retient
+  rien, un contact étalé retient par ses points d'ancrage (docs/validation_dex3.md §9).
+- Rayons de torsion posés sur les mains (`banc_torsion` : paume Dex3-1 3 mm, bouts des
+  doigts 0,5 mm, main caoutchouc 0,5 mm) : W7, T1, posture. Sans effet mesurable
+  (W8) ; gardés, aucun résultat n'en dépend.
 - `dex3.PRISES["C"]` : un trépied des bouts du pouce, de l'index et du majeur sur le
   flanc, la paume à 5,1 cm, doigts préchargés ; `PriseDex3.doigts`, `saillie_m`
   (A et A' inchangées). W7 mesure A, A' et C, dit qui touche (toutes directions),

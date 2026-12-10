@@ -18,6 +18,16 @@ Ce que dit PhysX 5 (en-têtes du SDK 5.3.1, PxShape.h et PxSceneDesc.h) :
 D'où l'hypothèse que W8 mesure : sans ces rayons, un contact presque ponctuel
 (paume bombée, bout de doigt) ne retient rien en rotation autour de sa
 normale ; un contact plan, avec deux points d'ancrage éloignés, retient.
+
+MESURÉ PAR W8 le 9 décembre 2026 (torsion_w8_20261209_1919, Isaac Sim 6.1,
+docs/validation_dex3.md §9) : ces rayons NE CHANGENT RIEN. Le même couple
+retenu, au millième près, sans rayon et avec, pour les quatre formes (plaque
+0,638 N·m ; paume Dex3-1 0,531 et 0,529 ; main caoutchouc 0,357 ; sphère 0,000
+avec 0, 3 et 10 mm). Un contact à un seul point ne retient rien, rayon ou pas ;
+un contact à plusieurs points d'ancrage retient par leur écart : la paume
+Dex3-1 et la main caoutchouc, posées à plat, touchent par 3 points étalés sur
+7,3 cm. Les rayons restent posés par les bancs (sans effet mesurable ; les
+retirer changerait des tests existants) : aucun résultat n'en dépend.
 """
 from __future__ import annotations
 
@@ -66,6 +76,8 @@ RIEN_NM = 0.02
 # ENFONCEMENT_M : ce dont le carton ondulé cède au moins sous un contact de
 # 7 à 12 N. Hypothèse prudente, non mesurée (sa raideur dans l'épaisseur n'est
 # pas publiée pour ces cartons) : le vrai patch est plus grand.
+# W8 (9/12/2026) : sans effet dans Isaac Sim 6.1, ni sur un point ni sur un
+# contact étalé (en-tête du module) ; gardés, aucun résultat n'en dépend.
 ENFONCEMENT_M = 0.0001
 RAYONS_DEX3 = {"hand_palm_link": 0.003, "hand_thumb": 0.0005, "hand_index": 0.0005,
                "hand_middle": 0.0005}
@@ -132,6 +144,150 @@ def cas_banc() -> List[Dict]:
          "rayon_carton": 0.0},
     ]
 
+
+
+# ---------------------------------------------------------------------------
+# Le jeu « orientation » de W8 (lancer_posture.sh --contact ;
+# docs/validation_dex3.md §9.4) : la même forme, posée à plat ou de biais. Le
+# premier W8 posait les mains à plat, leur repère sur celui du carton ; au T1,
+# l'OS les pose comme les bras les amènent, poignets à leur graine.
+#
+# MAIN_T1 : le repère de la main caoutchouc gauche au serrage du T1, dans celui
+# du carton (x sa profondeur, y sa largeur vers la main, z en haut ; colonnes :
+# les axes x, y, z de la main, x le long de la main, -y vers le carton). C'est la
+# prise de test_prise_pendule rejouée dans le robot simulé, qui partage la
+# cinématique de l'OS ; test_banc_contact la recalcule. Sa paume regarde le
+# carton inclinée de 12,3° vers le bas : le roulis d'épaule (12,8°), que les
+# poignets, laissés à leur graine, ne compensent pas. La main droite : le miroir.
+MAIN_T1 = ((0.9413, -0.0083, -0.3375), (-0.0644, 0.9769, -0.2036), (0.3314, 0.2133, 0.9191))
+MIROIR = np.diag([1.0, -1.0, 1.0])
+# Inclinaisons essayées autour de la pose redressée (le reste d'erreur qu'on
+# peut attendre de la cinématique et des bras qui cèdent).
+INCLINAISONS_DEG = (3.0, 6.0)
+
+
+def rotation(axe, deg: float) -> np.ndarray:
+    """Rotation (3 × 3) de `deg` degrés autour de `axe` (formule de Rodrigues)."""
+    k = np.asarray(axe, dtype=float)
+    k = k / np.linalg.norm(k)
+    a = math.radians(deg)
+    kx = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
+    return np.eye(3) + math.sin(a) * kx + (1.0 - math.cos(a)) * kx @ kx
+
+
+def quaternion_wxyz(r) -> Tuple[float, float, float, float]:
+    """Le quaternion unitaire (w, x, y, z) de la rotation `r` (3 × 3)."""
+    m = np.asarray(r, dtype=float)
+    t = float(np.trace(m))
+    if t > 0.0:
+        s = 2.0 * math.sqrt(t + 1.0)
+        q = (0.25 * s, (m[2, 1] - m[1, 2]) / s, (m[0, 2] - m[2, 0]) / s, (m[1, 0] - m[0, 1]) / s)
+    else:
+        i = int(np.argmax(np.diag(m)))
+        j, k = (i + 1) % 3, (i + 2) % 3
+        s = 2.0 * math.sqrt(max(1e-12, 1.0 + m[i, i] - m[j, j] - m[k, k]))
+        v = [0.0, 0.0, 0.0]
+        v[i] = 0.25 * s
+        v[j] = (m[j, i] + m[i, j]) / s
+        v[k] = (m[k, i] + m[i, k]) / s
+        q = ((m[k, j] - m[j, k]) / s, *v)
+    n = math.sqrt(sum(c * c for c in q))
+    return tuple(c / n for c in q)
+
+
+def orthonormer(r) -> np.ndarray:
+    """La rotation la plus proche de `r` (décomposition en valeurs singulières)."""
+    u, _, vt = np.linalg.svd(np.asarray(r, dtype=float))
+    return u @ np.diag([1.0, 1.0, float(np.sign(np.linalg.det(u @ vt)))]) @ vt
+
+
+def normale_main(r) -> np.ndarray:
+    """La normale de la face de contact d'une main GAUCHE d'orientation `r`
+    (son -y), vers ce qu'elle serre."""
+    return -np.asarray(r, dtype=float)[:, 1]
+
+
+def redresser(r, normale_visee=(0.0, -1.0, 0.0)) -> np.ndarray:
+    """L'orientation `r` d'une main gauche tournée du plus petit angle qui met
+    sa normale sur `normale_visee` : la main à plat sur le flanc, le reste de
+    son orientation (son tangage dans le plan du flanc) gardé."""
+    n, v = normale_main(r), np.asarray(normale_visee, dtype=float)
+    axe = np.cross(n, v)
+    s, c = float(np.linalg.norm(axe)), float(n @ v)
+    if s < 1e-12:
+        return np.asarray(r, dtype=float).copy()
+    return rotation(axe, math.degrees(math.atan2(s, c))) @ np.asarray(r, dtype=float)
+
+
+def ecart_au_flanc_deg(r, normale_flanc=(0.0, -1.0, 0.0)) -> float:
+    """L'angle (degrés) entre la normale d'une main gauche et celle du flanc."""
+    c = float(normale_main(r) @ np.asarray(normale_flanc, dtype=float))
+    return math.degrees(math.acos(max(-1.0, min(1.0, c))))
+
+
+def cas_orientation() -> List[Dict]:
+    """Les montages du jeu « orientation » : nom, forme, et l'orientation de
+    la forme GAUCHE dans le repère du carton (la droite en miroir : MIROIR r
+    MIROIR). Roulis : autour de l'axe x de la main, paume vers le bas comme au
+    T1 ; lacet : autour de son axe z, bouts des doigts vers le carton."""
+    t1 = orthonormer(MAIN_T1)
+    red = redresser(t1)
+    x, z = (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)
+    i3 = np.eye(3)
+    cas = [{"nom": "outil", "forme": None, "rotation": None},
+           {"nom": "main caoutchouc, à plat", "forme": "main caoutchouc", "rotation": i3},
+           {"nom": "main caoutchouc, comme au T1", "forme": "main caoutchouc", "rotation": t1},
+           {"nom": "main caoutchouc, T1 redressée", "forme": "main caoutchouc", "rotation": red}]
+    for d in INCLINAISONS_DEG:
+        cas.append({"nom": f"main caoutchouc, redressée, roulis {d:g}°", "forme": "main caoutchouc",
+                    "rotation": red @ rotation(x, d)})
+    cas.append({"nom": f"main caoutchouc, redressée, roulis -{INCLINAISONS_DEG[0]:g}°",
+                "forme": "main caoutchouc", "rotation": red @ rotation(x, -INCLINAISONS_DEG[0])})
+    cas.append({"nom": f"main caoutchouc, redressée, lacet {INCLINAISONS_DEG[0]:g}°",
+                "forme": "main caoutchouc", "rotation": red @ rotation(z, -INCLINAISONS_DEG[0])})
+    cas.append({"nom": "paume Dex3, à plat", "forme": "paume Dex3", "rotation": i3})
+    cas.append({"nom": f"paume Dex3, roulis {INCLINAISONS_DEG[0]:g}°", "forme": "paume Dex3",
+                "rotation": rotation(x, INCLINAISONS_DEG[0])})
+    cas.append({"nom": f"paume Dex3, lacet {INCLINAISONS_DEG[0]:g}°", "forme": "paume Dex3",
+                "rotation": rotation(z, -INCLINAISONS_DEG[0])})
+    for c in cas:
+        c.update(rayon=0.0, rayon_carton=0.0)
+    return cas
+
+
+def verdict_orientation(mesures: Mapping[str, Mapping], critere_nm: float
+                        ) -> Tuple[Optional[bool], List[str]]:
+    """Lecture du jeu « orientation » : chaque montage face au critère de
+    l'essai de 4 m (`critere_nm`, deux contacts) ; l'orientation du T1
+    explique-t-elle l'échec (True : à plat et redressée passent, comme au T1
+    non, moins de la moitié du redressé ; None : il manque un de ces cas) ;
+    jusqu'où l'inclinaison est tolérée. Rend (verdict, lignes du bilan)."""
+    def v(nom):
+        m = mesures.get(nom)
+        return None if m is None else m.get("retenu")
+    lignes = []
+    for nom, m in mesures.items():
+        r = m.get("retenu")
+        if r is not None:
+            lignes.append(f"{nom} : {r:.3f} N·m, {r / critere_nm:.1f} × le critère "
+                          f"({'passe' if r >= critere_nm else 'NE PASSE PAS'})")
+    plat, t1 = v("main caoutchouc, à plat"), v("main caoutchouc, comme au T1")
+    red = v("main caoutchouc, T1 redressée")
+    if None in (plat, t1, red):
+        return None, lignes + ["ORIENTATION NON JUGÉE : il manque à plat, comme au T1 ou redressée"]
+    explique = plat >= critere_nm and red >= critere_nm and t1 < critere_nm and t1 < 0.5 * red
+    lignes.append(
+        (f"L'ORIENTATION EXPLIQUE : posée comme au T1, la main caoutchouc retient {t1:.3f} N·m ; "
+         f"redressée à plat, {red:.3f}") if explique else
+        (f"L'ORIENTATION N'EXPLIQUE PAS TOUT : comme au T1 {t1:.3f} N·m, redressée {red:.3f}, "
+         f"à plat {plat:.3f} (critère {critere_nm:.2f})"))
+    tolere = [d for d in INCLINAISONS_DEG
+              if (v(f"main caoutchouc, redressée, roulis {d:g}°") or 0.0) >= critere_nm]
+    lignes.append(f"main caoutchouc redressée : le critère tient jusqu'à "
+                  f"{max(tolere):g}° de roulis" if tolere else
+                  "main caoutchouc redressée : le critère ne tient plus dès "
+                  f"{INCLINAISONS_DEG[0]:g}° de roulis")
+    return explique, lignes
 
 def theorie(cas: Mapping, mu: float = MU, force_n: float = SERRAGE_N) -> Optional[float]:
     """Couple (N·m) que les DEUX contacts d'un cas retiendraient : une plaque,

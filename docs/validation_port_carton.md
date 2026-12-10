@@ -3706,6 +3706,13 @@ chute ; aucun test existant modifié.
 
 ## 29. Les §25 à §27 relus après l'essai W7 du 9 décembre 2026 : la torsion des contacts dans PhysX
 
+> **Corrigé au §30** (W8, 9 décembre 2026, 19 h 19). La prémisse de ce
+> paragraphe est fausse : PhysX ne retient rien sur un contact à un seul point,
+> rayon de torsion ou pas, et les rayons posés ne changent rien. Et la
+> conclusion « a fortiori » sur le §27.2 ne tient plus : posée à plat, la main
+> caoutchouc retient 0,357 N·m à 8,8 N par main ; au T1, l'OS la pose inclinée
+> de 12° sur le flanc.
+
 L'essai W7 du 9 décembre (docs/validation_dex3.md, §8) a montré que PhysX ne
 retient rien en rotation autour de la normale d'un contact à un seul point
 d'ancrage (moins de 2,5 cm d'étendue) tant que `physxCollision:torsionalPatchRadius`
@@ -3749,3 +3756,50 @@ contact n'a qu'un point d'ancrage, cela ajoute au plus 0,8 × 10,7 × 0,0005 =
 0,004 N·m par main (+0,0008 N·m par newton, ~13 %) à ce qu'Isaac donnait ; sinon,
 rien. Le prochain essai T1 le dira, et c'est sur lui, comme toujours sur des
 mesures GPU, que `contacts_t1` sera recalé s'il le faut.
+
+## 30. Les §27 et §29 relus après W8 (9 décembre 2026, 19 h 19) : la main caoutchouc touchait de biais
+
+docs/validation_dex3.md, §9.1 et §9.4. Ce que W8 et le robot simulé ont montré :
+- les rayons de torsion ne changent rien dans Isaac Sim 6.1 ; un contact à un
+  seul point ne retient rien, un contact étalé retient par ses points d'ancrage ;
+- la main caoutchouc posée à plat sur le flanc (son enveloppe convexe, celle du
+  T1) touche par 3 points sur 7,3 cm et retient **0,357 N·m à 8,8 N par main**,
+  0,041 N·m par newton ;
+- au T1, l'OS la posait **inclinée de 12,3° sur le flanc** (paume vers le bas ;
+  le roulis d'épaule, que les poignets laissés à leur graine ne compensaient
+  pas ; 14,9° au port) : l'arête des doigts repliés touchait par un bout.
+
+**Ce qui ne tient plus.**
+- La conclusion du §27.2 (« avec deux paumes caoutchouc qui serrent par les
+  côtés, aucun réglage ne rend fiable le port d'un carton de 0,5 kg sur 4 m »)
+  et le « a fortiori » du §29 : les 0,006 N·m par newton mesurés au T1 sont ceux
+  d'une main posée de biais, pas ceux des paumes caoutchouc. Posées à plat, elles
+  retiennent près de 7 fois plus : au serrage du port (11 à 15 N vrais par main),
+  ~0,45 à 0,6 N·m dans PhysX ; une fois retirés le facteur d'optimisme de PhysX
+  sur un contact étalé (1,3 à 1,7, docs/validation_dex3.md §9.1) et le couple du
+  poids (0,03 à 0,06 N·m), il reste de 0,21 à 0,44 N·m, **1,6 à 3,4 poussées de
+  pas** (il en faut 2) : au mieux confortable, au pire juste en dessous. Ma
+  conclusion de #56, et ta lecture qui la suivait, sont donc **à revoir** : ce
+  n'est pas prouvé que les paumes caoutchouc ne peuvent pas porter 4 m ; le T1
+  avec les mains à plat le dira.
+- §29, « la main caoutchouc touche par une bosse de ~4 × 6 mm » : c'est le
+  maillage au bout des doigts repliés ; PhysX, lui, touche par l'enveloppe
+  convexe (64 sommets au plus), qui pose à plat une face de 7,3 cm.
+- `rayon_contact_main_m` (2 cm), dit « 3 à 18 fois optimiste » au §29 : à plat,
+  W8 donne l'équivalent de 3,8 cm dans la convention de l'OS (2 × ⅔ μ N r), 2,2
+  à 2,9 cm une fois l'optimisme de PhysX retiré. Il redevient plausible pour des
+  mains à plat ; il reste à mesurer, avant tout essai sur le vrai robot (le point
+  ouvert du CHANGELOG tient).
+
+**Ce qui reste vrai** : la poussée d'un pas (~0,13 N·m à 0,15 m/s), le mécanisme
+(le carton tenu en pendule, poussé à chaque foulée), les redressements, et la
+conclusion pour des mains posées comme l'OS les posait jusqu'ici.
+
+**Ce qui change** : `ReglagesPrise.mains_a_plat` (docs/validation_dex3.md §9.6) :
+au plan de la prise, les poignets et le lacet d'épaule qui posent chaque main à
+plat ; pendant la fermeture, le serrage et le levage, le roulis du poignet garde
+la paume commandée à plat. Faux par défaut (trois tests existants du robot simulé
+en dépendent, à revoir avec ton accord) ; **activé par les bancs T1 et de
+posture**. Le robot simulé (`contacts_t1`, 5,6 mm, le contact de biais des
+essais) reste tel quel : il sous-estime désormais la prise des mains à plat, du
+côté prudent, jusqu'à son recalage sur le prochain T1.

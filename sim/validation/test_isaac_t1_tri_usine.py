@@ -189,6 +189,7 @@ def main():
     from axis_os.hal.drivers.isaac_sim.bruit_couples import BruitCouples
     from axis_os.services.manipulation.cinematique import ChaineBras, ModeleBras
     from axis_os.services.manipulation.estimation import HauteurBassin, inclinaison_mains
+    from dataclasses import replace
     from axis_os.services.manipulation.prise import CalibrationMains, MesuresBras, ReglagesPrise
     from axis_os.services.manipulation.service import (
         Etat, ManipulationService, Postures, posture_bras,
@@ -634,7 +635,10 @@ def main():
         rotation=lambda: rotation_tete())
     # Le ManipulationService écrit dans le dictionnaire de bras de
     # l'adaptateur : il en est le seul écrivain.
+    # Mains à plat sur les faces (ReglagesPrise.mains_a_plat ; essai W8 du
+    # 9/12, docs/validation_dex3.md §9.6) : activé ici, pas encore par défaut.
     manip = ManipulationService(adapt.pose_bras, mains, vers_robot, verifier_prise,
+                                reglages=replace(ReglagesPrise(), mains_a_plat=True),
                                 gardien=gardien, horloge=horloge, mesures=mesures_bras,
                                 journal=lambda m: journaliser(f"[{sim_t[0]:7.1f}s] {m} ; "
                                                               f"{cartons_reels()}"))
