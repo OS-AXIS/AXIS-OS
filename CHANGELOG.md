@@ -20,8 +20,9 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
     reprend le même serrage, tourne les mains comme l'OS au port, puis
     mesure : c'est ce chiffre-là qui compte (`banc_dex3_prise.angle_redressement`,
     `tourner_cibles`).
-  - Le paradoxe de D (plus on serre, plus le carton penche) est expliqué
-    (docs/validation_dex3.md §10).
+  - Le paradoxe de D (plus on serre, plus le carton penche) a une explication
+    déduite des maillages et des modèles, que le prochain W7 mesurera (ouverture
+    des mains) : docs/validation_dex3.md §10.
 - Banc T1 : le contact réel de chaque main est relevé pendant le port
   (`CapteursContactIsaac.geometrie`) : points, étendue, force normale,
   frottement, ancres et formes. Le frottement se lit aux ancres du rapport
@@ -38,7 +39,9 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
   - un niveau qui suit la séquence de l'OS : levé au serrage de prise, puis
     serré au port ;
   - le seuil quasi statique de l'essai de couple, à côté du chiffre au 1° : la
-    rampe mesurait un fluage (D au plancher : 0,266 au 1°, seuil 0,165) ;
+    rampe mesurait un fluage (D au plancher : 0,266 au 1°, seuil ~0,14 rejoué sur
+    le relevé) ; le plus petit du début et de l'arrêt de la rotation, prudent
+    même sous des à-coups ;
   - l'ouverture mesurée de chaque main ;
   - critères A à E fixés avant l'essai.
 - OS : avant de commencer, le redressement au port rejoue son geste sans rien
@@ -51,8 +54,9 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
   - Le carton ne glisse qu'en marchant (0,10-0,13 m/s, au-dessus des 0,06 m/s
     que l'OS calcule pour ce serrage) ; il tourne avec les mains au levage et au
     RAMENER.
-  - Les couples de W8 sont un effet des ancres de PhysX : 7 à 20 fois la
-    physique d'une main caoutchouc, qui touche par une bosse.
+  - Les couples de W8 sont surtout un effet des ancres de PhysX : estimés 7 à
+    20 fois la physique d'une main caoutchouc qui touche par une bosse (pour un
+    enfoncement de 0,25 à 1 mm, non mesuré ; pas au roulis de +3°).
   - La scène T1 combine les frottements en moyenne (1,1/0,9), plus favorable
     que la règle μ 0,8 : à décider.
   - Propositions, non appliquées : le port à la vitesse calculée, un appui de

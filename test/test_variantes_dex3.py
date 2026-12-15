@@ -131,8 +131,10 @@ ARRET_D = (-0.065, -0.26)       # où le flanc arrête l'index et le majeur de D
 tau = [dex3.KP * (a - c) for a, c in zip(ARRET_D, B.DOIGTS_D_PLUS[:2])]
 check(f"Les variantes décidées : {', '.join(B.VARIANTES)} ; D+ et sa répétition aux mêmes doigts "
       f"{B.DOIGTS_D_PLUS} ; l'index de D+ arrêté par le flanc à {tau[0]:.2f} N·m, la phalange 1 à "
-      f"{tau[1]:.2f} N·m (au plus 0,45 : critère D ; vrai Dex3-1 0,49 dans le même sens ; URDF 1,4)",
+      f"{tau[1]:.2f} N·m (au plus 0,45 : critère D ; URDF 1,4 ; vrai Dex3-1 annoncé 0,49 ou 0,86 dans le "
+      f"même sens selon le réducteur, non revérifié)",
       list(B.VARIANTES) == ["D (séquence OS)", "D+", "D+ (bis)", "D lacet 4°"]
+      and B.VARIANTES["D+ (bis)"].decalage_m == 0.003 and B.VARIANTES["D+"].decalage_m == 0.0
       and B.VARIANTES["D+"].doigts_serres == B.VARIANTES["D+ (bis)"].doigts_serres == B.DOIGTS_D_PLUS
       and B.NIVEAU_PORT_OS in B.VARIANTES["D+"].niveaux and "port" in B.VARIANTES["D+"].niveaux
       and abs(B.VARIANTES["D lacet 4°"].lacet_rad - math.radians(4.0)) < 1e-12
@@ -142,22 +144,30 @@ check(f"Les variantes décidées : {', '.join(B.VARIANTES)} ; D+ et sa répétit
 section("4. Le seuil quasi statique de l'essai de couple ; la séquence de l'OS")
 
 
-def essai(fluage_nm, k_deg_s_par_nm=10.0):
+def essai(fluage_nm, k_deg_s_par_nm=10.0, osc_deg=0.0, osc_hz=0.0, phase=0.0):
     """Le carton tourne de k·(|couple| − fluage) degrés par seconde au-delà
-    du fluage, rien en deçà (inf : rigide)."""
-    e, t, rot = B.EssaiCouple(), 0.0, 0.0
+    du fluage, rien en deçà (inf : rigide) ; en glissant, il oscille en plus
+    de `osc_deg` à `osc_hz` (un glissement par à-coups)."""
+    e, t, rot, c = B.EssaiCouple(), 0.0, 0.0, 0.0
     while not e.fini and t < 120.0:
-        c = e.pas(t, rot)
+        osc = osc_deg * math.sin(2 * math.pi * osc_hz * t + phase) if abs(c) > fluage_nm else 0.0
+        c = e.pas(t, math.radians(rot + osc))
         t += 0.02
-        rot += math.copysign(1.0, c) * math.radians(k_deg_s_par_nm) * max(0.0, abs(c) - fluage_nm) * 0.02
+        rot += math.copysign(1.0, c) * k_deg_s_par_nm * max(0.0, abs(c) - fluage_nm) * 0.02
     return e
 
 
 e = essai(0.16)
 r1, r0 = B.retenu(e.glissements), B.retenu_statique(e.seuils)
 check(f"Fluage au-delà de 0,16 N·m : {r1:.3f} N·m au glissement de 1° (la rampe le gonfle), seuil quasi "
-      f"statique {r0:.3f} N·m (couple redescendant ; un peu sous le vrai seuil : prudent)",
-      r1 > 0.25 and 0.12 <= r0 <= 0.165 and r0 < r1)
+      f"statique {r0:.3f} N·m, le plus petit du début ({e.debuts[1]:.3f}, couple montant) et de l'arrêt "
+      f"({e.arrets[1]:.3f}, couple redescendant) : sous le vrai seuil",
+      r1 > 0.25 and 0.10 <= r0 <= 0.16 and r0 < r1)
+pire = max(B.retenu_statique(essai(0.16, osc_deg=a, osc_hz=f, phase=ph).seuils)
+           for a in (0.01, 0.03, 0.08) for f in (2.0, 4.0, 8.0) for ph in (0.0, 2.1, 4.2))
+check(f"Glissement par à-coups (oscillations de 0,01 à 0,08° à 2-8 Hz, relecture du 15/12 : l'arrêt jugé "
+      f"sur deux bouts lisait 0,274 pour 0,160) : au pire {pire:.3f} N·m, jamais au-dessus du vrai seuil",
+      pire <= 0.16)
 e = essai(math.inf)
 check("Prise rigide : tenu jusqu'au plafond dans les deux sens, seuil = le plafond",
       e.glissements == {1: None, -1: None} and B.retenu_statique(e.seuils) == B.COUPLE_MAX_NM)
@@ -189,6 +199,20 @@ check("La séquence de l'OS : serré et levé au serrage de prise, puis serré a
       i_lev < i_port < i_tenue and 'cible["n"] = valeur' in W7
       and 'cible = {"n": valeur if valeur_levage is None else valeur_levage}' in W7
       and "disponibles.update({n[0]: n for n in B.niveaux_sequence_os(r_os)})" in W7)
+check("Les variantes à part (mesures_variantes, leur bilan A, B, D) : B.choisir ne voit que dex3.PRISES ; "
+      "le drapeau des plafonds rejugé pour le serrage au port ; le couple des doigts au plus, par niveau ; "
+      "le carton de la répétition posé plus loin",
+      "B.choisir(mesures)" in W7 and "table = mesures if variante is None else mesures_variantes" in W7
+      and "B.bilan_variantes([d for d in detail if d[0] in mesures_variantes])" in W7
+      and W7.index('cible["n"] = valeur') < W7.index('limite_plafonds["vu"] = False')
+      < W7.index('etat["phase"] = "tenue"')
+      and 'sortie["doigts_max"] = etat["doigts_max"]' in W7
+      and "poser(0.0 if variante is None else variante.decalage_m)" in W7)
+lignes = B.bilan_variantes([("D+", "port", {"retenu": 0.30, "seuil": 0.20, "doigts_max": 0.44}),
+                            ("D lacet 4°", "port", {"retenu": 0.0, "seuil": None, "doigts_max": 0.5})])
+check(f"Bilan des variantes : « {lignes[0]} »",
+      "A : passe" in lignes[0] and "B : ne passe pas" in lignes[0] and "D : passe" in lignes[0]
+      and "A : ne passe pas" in lignes[1] and "D : ne passe pas" in lignes[1])
 check("Le seuil quasi statique dit à côté du chiffre au 1° (texte et bilan)",
       'sortie["seuil"] = B.retenu_statique(essai.seuils)' in W7
       and "seuil quasi statique" in W7)

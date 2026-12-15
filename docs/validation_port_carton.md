@@ -3813,7 +3813,8 @@ de leur pose du début du port). Le 3e est manqué à 119 s : « un bras n'allai
 pas plus loin ». Le coude gauche, commandé vers −58,8°, touche sa borne utile
 (−60° + 0,02 rad). Viennent ensuite cinq alertes à 6° non confirmées à l'arrêt
 (−4,7 à −5,1°), puis une sixième confirmée à −7,1° à 139,5 s. Le port est
-interrompu vers 5,3 m : 0 trié, rien au sol, sécurité respectée.
+interrompu à 2,1 m de la prise (le robot en x = 5,3 m) : 0 trié, rien au sol,
+sécurité respectée.
 
 ### 31.1 Où le carton tourne (mesuré)
 
@@ -3856,18 +3857,23 @@ interrompu vers 5,3 m : 0 trié, rien au sol, sécurité respectée.
   - le couple vaut donc ≈ μ·N·d, quelle que soit la vraie répartition des
     forces.
   Les 3 points sur 7,3 cm de W8 donnent l'échelle 0,20 / 0,39 / 0,58 N·m, et
-  ses mesures (0,217 à 0,504) y tombent à ±11 %. Estimé : les ancres n'ont pas
-  été observées ; le T1 instrumenté (§31.3) les relèvera.
+  ses mesures (0,217 à 0,504) y tombent à ±11 %, sauf le roulis de +3° (0,301,
+  à −23 %). Estimé : les ancres n'ont pas été observées ; le T1 instrumenté
+  (§31.3) les relèvera.
 - **Physiquement**, la main caoutchouc touche par une seule bosse, le bout des
-  doigts repliés, dans toutes ses orientations. Elle retient 0,02-0,05 N·m à
-  10 N (Coulomb, contact souple), **7 à 20 fois moins que W8**.
+  doigts repliés, dans les orientations essayées, sauf le roulis de +3°, qui en
+  met une deuxième à ~2,5 cm (0,14-0,20 N·m physiques, §31.4 point 3). Pour un
+  enfoncement du caoutchouc de 0,25 à 1 mm (non mesuré), elle retient 0,02 à
+  0,05 N·m à 10 N (Coulomb, contact souple), **7 à 20 fois moins que W8**
+  (estimé).
   - Le classement des orientations de W8 n'a pas de sens physique.
   - « Comme au T1 » (0,500) reprenait la posture d'avant les mains à plat.
 - **Au T1, la réserve que PhysX prête n'est là que par moments**, pour quatre
   raisons :
   - le contact est près de l'arête, ce qui rogne le collecteur ;
   - les bras cèdent : le point chargé saute de plus de 3 mm 1,5 fois par
-    seconde, le patch est « cassé » et ses ancres refaites ;
+    seconde, et les ancres d'un patch sont reconstruites quand ses contacts
+    changent (estimé : la cause exacte dans le code n'est pas établie) ;
   - le poids porte sur le contact ;
   - la marche secoue le carton.
 - **Le frottement du T1 est plus favorable que celui de W7 et W8.** La scène
