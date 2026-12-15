@@ -78,6 +78,7 @@ MESURÉ » ou « NON MESURÉ » et ses raisons.
 """
 import csv
 import math
+from dataclasses import replace
 import os
 import sys
 from pathlib import Path
@@ -445,7 +446,7 @@ def main():
     etat = {"k": 0, "chute": None, "prise": "", "niveau": "", "phase": "debout", "couple": 0.0,
             "rot": 0.0, "rot_carton": 0.0, "mains": 0.0, "vrai": (0.0, 0.0), "lu": (0.0, 0.0),
             "parts": {}, "totaux": {}, "points": {}, "frottements": {}, "ecart": (0.0, 0.0),
-            "reserve": 0.0}
+            "reserve": 0.0, "lacet": 0.0, "ouverture": (0.0, 0.0)}
     releve = []
 
     def couples_estimes():
@@ -486,6 +487,9 @@ def main():
             "rotation_rel_deg": f"{math.degrees(etat['rot']):.3f}",
             "rotation_carton_deg": f"{math.degrees(etat['rot_carton']):.3f}",
             "mains_tournees_deg": f"{math.degrees(etat['mains']):.3f}",
+            "lacet_commande_deg": f"{math.degrees(etat['lacet']):.2f}",
+            "ouverture_main_g_deg": f"{math.degrees(etat['ouverture'][0]):.2f}",
+            "ouverture_main_d_deg": f"{math.degrees(etat['ouverture'][1]):.2f}",
             "force_vraie_g_n": f"{etat['vrai'][0]:.2f}", "force_vraie_d_n": f"{etat['vrai'][1]:.2f}",
             "force_lue_g_n": f"{etat['lu'][0]:.2f}", "force_lue_d_n": f"{etat['lu'][1]:.2f}",
             **{f"{k}_{c}_n": f"{parts.get((cote, k), 0.0):.2f}"
@@ -566,14 +570,20 @@ def main():
         plafond de couple (URDF, celui du JointSafetyGuard)."""
         return min(limites[j].torque_max - abs(tau[j]) for c in BRAS for j in BRAS[c] if j in tau)
 
-    def mesurer_niveau(nom_prise, prise, chaines, niveau, grandeur, valeur, redresser=False):
+    def mesurer_niveau(nom_prise, prise, chaines, niveau, grandeur, valeur, redresser=False,
+                       variante=None):
         """Un serrage d'une prise : le carton posé, les mains en place, la
         référence des couples, le serrage, le levage (redressé ensuite comme
         l'OS au port si `redresser` et s'il y a lieu), l'essai de couple, le
         carton reposé et les mains rouvertes. Rend {retenu : le compté,
         mesure : le mesuré, a_redresser : l'angle de B.angle_redressement,
-        texte}."""
-        etat.update(phase="pose du carton", couple=0.0, rot=0.0, rot_carton=0.0, mains=0.0)
+        texte}. `variante` (B.Variante) : dès le serrage, les mains refermées
+        en lacet et les doigts serrés comme elle le dit."""
+        etat.update(phase="pose du carton", couple=0.0, rot=0.0, rot_carton=0.0, mains=0.0,
+                    lacet=0.0)
+        pose_base = dex3.pose_prise(prise, limites_doigts)
+        serres = (None if variante is None or variante.doigts_serres is None else
+                  dex3.pose_prise(replace(prise, doigts=variante.doigts_serres), limites_doigts))
         poser()
         c_b, axes_b = carton_bassin()
         normale = {"left": -axes_b[:, 1], "right": axes_b[:, 1]}   # vers le carton
@@ -593,7 +603,8 @@ def main():
             ferait dépasser la cible vers le carton. Rend cet écart (m), le
             plus grand."""
             cibles = B.tourner_cibles(B.cibles_contact(prise, c_b + haut * axes_b[:, 2], axes_b,
-                                                       ecart_m=ecart), axes_b[:, 1], etat["mains"])
+                                                       ecart_m=ecart, lacet_rad=etat["lacet"]),
+                                      axes_b[:, 1], etat["mains"])
             a = angles()
             pire = 0.0
             ik_ok["oui"] = True
@@ -653,9 +664,17 @@ def main():
             parts = capteurs.lire(bassin()[1] @ axes_b[:, 1])
             vrai = [sum(parts.get((c, k), 0.0) for k in CapteursDex3.PARTIES)
                     for c in ("left", "right")]
+            # L'ouverture de chaque main (angles mesurés) : le lacet de ses doigts
+            # par rapport au flanc, positif les bouts s'en écartant (§10.2 :
+            # serrer plus ouvrait la main, de 2,3 à 5°).
+            ouv = []
+            for cote, chaine in chaines.items():
+                d_b = chaine.pose(a)[1][:, 0]
+                s_ = 1.0 if cote == "left" else -1.0
+                ouv.append(math.atan2(s_ * float(d_b @ axes_b[:, 1]), float(d_b @ axes_b[:, 0])))
             etat.update(lu=tuple(lu), vrai=tuple(vrai), parts=parts, totaux=dict(capteurs.totaux),
                         points=dict(capteurs.points), frottements=dict(capteurs.frottements),
-                        reserve=reserve_plafonds(tau))
+                        reserve=reserve_plafonds(tau), ouverture=tuple(ouv))
             return lu, vrai, etat["reserve"]
 
         ecart = ECART_PRES_M
@@ -677,8 +696,12 @@ def main():
             return valeur - f
 
         etat["phase"] = "serrage"
+        if variante is not None:
+            etat["lacet"] = variante.lacet_rad   # après la référence des couples, mains libres
         t0, tenu = sim_t[0], None
         while sim_t[0] - t0 < SERRAGE_MAX_S and etat["chute"] is None:
+            if serres is not None:
+                rampe(consigne_doigts, serres, PAS_DOIGTS_RAD)
             reste = serrer(0.0)
             pas()
             if abs(reste) < SERRAGE_TOL_N or (limite_plafonds["vu"] and reste > 0.0):
@@ -846,9 +869,12 @@ def main():
             viser(ecart, max(0.0, B.LEVAGE_M * (1.0 - (sim_t[0] - t0) / 2.0)), tangentiel=True)
             pas()
         etat["phase"] = "ouverture"
+        etat["lacet"] = 0.0
         t0 = sim_t[0]
         while sim_t[0] - t0 < 2.0 and etat["chute"] is None:
             ecart = min(ECART_LOIN_M, ecart + 0.05 * cfg.control_dt)
+            if serres is not None:
+                rampe(consigne_doigts, pose_base, PAS_DOIGTS_RAD)
             viser(ecart, tangentiel=True)
             pas()
         return sortie
@@ -899,9 +925,9 @@ def main():
             raisons_non_mesure.append(texte_outil)
 
         # ---- 2. les prises ------------------------------------------------------
-        for nom_prise, prise in dex3.PRISES.items():
-            if raisons_non_mesure or etat["chute"] is not None:
-                break
+        def mesurer_prise(nom_prise, prise, niveaux, variante=None):
+            """Une prise (de dex3.PRISES, ou une variante du banc : B.VARIANTES)
+            à ses niveaux de serrage, chacun mesuré par mesurer_niveau."""
             pose_doigts = dex3.pose_prise(prise, limites_doigts)
             modele = ModeleBras(URDF_G1_29DOF_DEX3, main="hand_palm_link",
                                 doigts=pose_doigts).au_contact(*prise.contact_m)
@@ -914,7 +940,8 @@ def main():
                     break
                 pas()
             mesures[nom_prise] = {}
-            for niveau, grandeur, valeur in B.niveaux_serrage(r_os):
+            res = {}
+            for niveau, grandeur, valeur in niveaux:
                 # Penché au-delà de 3° mais arrêté, sous l'alerte : le même serrage
                 # repris, redressé juste après le levage comme l'OS au port, puis
                 # mesuré ; c'est ce chiffre-là qui compte.
@@ -924,7 +951,7 @@ def main():
                     etat["niveau"] = f"{niveau} redressé" if redresser else niveau
                     premier = None if not redresser else res
                     res = mesurer_niveau(nom_prise, prise, chaines, niveau, grandeur, valeur,
-                                         redresser)
+                                         redresser, variante)
                     if (premier is not None and res.get("a_redresser") is None
                             and premier.get("mesure") is not None and res.get("retenu") is not None):
                         # Pas penché cette fois : un second essai ne compte pas
@@ -941,6 +968,19 @@ def main():
                     t0 = sim_t[0]
                     while sim_t[0] - t0 < 6.0 and etat["chute"] is None and not vers_garde():
                         pas()
+
+        for nom_prise, prise in dex3.PRISES.items():
+            if raisons_non_mesure or etat["chute"] is not None:
+                break
+            mesurer_prise(nom_prise, prise, B.niveaux_serrage(r_os))
+        # Les variantes du banc (débat du 15/12, docs/validation_dex3.md §10) :
+        # la prise de base refermée en lacet, ou les doigts préchargés.
+        for nom_var, var in B.VARIANTES.items():
+            if raisons_non_mesure or etat["chute"] is not None:
+                break
+            print(f"  [{sim_t[0]:6.1f}s] variante {nom_var} : {var.texte}", flush=True)
+            mesurer_prise(nom_var, dex3.PRISES[var.base],
+                          [n for n in B.niveaux_serrage(r_os) if n[0] in var.niveaux], var)
     finally:
         outil.appliquer(np.zeros(3))
         if video_ok:

@@ -13,6 +13,7 @@ serrage que l'OS commande au port. Si A et A' passent, la plus grande marge.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
@@ -58,6 +59,10 @@ LEVAGE_M = 0.05
 TENUE_S = 2.0
 BALANCEMENT_DEG_S = 0.5
 POSE_MAX_DEG = 3.0
+# Le bord avant de la paume Dex3-1, le seul relief de sa face (maillage) : de
+# 4,1 à 4,94 cm le long de la paume ; la face avant du carton à 4,6 cm (A, D),
+# une bande verticale de ~3 cm porte (docs/validation_dex3.md §10.2).
+BANDE_PAUME_FIN_M = 0.0494
 # Outil de couple, contrôlé avant toute mesure : le carton posé sur son plateau,
 # un couple croissant autour du même axe doit le faire basculer sur son arête à
 # m g p / 2 (0,49 N·m), à OUTIL_TOLERANCE près ; sinon, aucune mesure n'est dite.
@@ -69,7 +74,8 @@ OUTIL_BASCULE_DEG = 2.0
 FROTTEMENT_MAINS = 0.8
 
 COLONNES = ["t_s", "prise", "niveau", "phase", "couple_nm", "rotation_rel_deg", "rotation_carton_deg",
-            "mains_tournees_deg",
+            "mains_tournees_deg", "lacet_commande_deg", "ouverture_main_g_deg",
+            "ouverture_main_d_deg",
             "force_vraie_g_n", "force_vraie_d_n", "force_lue_g_n", "force_lue_d_n",
             "paume_g_n", "doigts_g_n", "pouce_g_n", "paume_d_n", "doigts_d_n", "pouce_d_n",
             "enfoncement_g_m", "enfoncement_d_m", "reserve_plafonds_nm", "carton_z_m",
@@ -112,7 +118,8 @@ def niveaux_serrage(r: ReglagesPrise, masse_kg: float = MASSE_KG) -> List[Tuple[
 
 def cibles_contact(prise: PriseDex3, centre: np.ndarray, axes: np.ndarray,
                    dims: Tuple[float, float, float] = (PROFONDEUR, LARGEUR, HAUTEUR),
-                   ecart_m: float = 0.0) -> Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]]:
+                   ecart_m: float = 0.0, lacet_rad: float = 0.0
+                   ) -> Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]]:
     """Où va chaque main (repère du bassin) : {cote : (point de contact,
     normale de la paume vers le carton, direction des doigts)}. `centre` : le
     centre du carton ; `axes` : ses axes en colonnes (x sa profondeur, loin du
@@ -124,7 +131,11 @@ def cibles_contact(prise: PriseDex3, centre: np.ndarray, axes: np.ndarray,
     (le pouce derrière elle). A' : la paume centrée sur le carton en
     profondeur, son axe prise.degagement_m au-dessus du dessus (le pouce
     au-dessus). C : le centre du trépied au milieu du carton en profondeur,
-    HAUT_C_M au-dessus de son centre de gravité."""
+    HAUT_C_M au-dessus de son centre de gravité. `lacet_rad` (prises à face
+    avant : A, D) : chaque main refermée d'autant en lacet, autour de la
+    verticale qui passe par la bande de sa paume (le bord avant, le seul
+    relief qui porte : docs/validation_dex3.md §10.2), les bouts des doigts
+    vers le flanc."""
     p, l, h = dims
     ex, ey, ez = (np.asarray(axes, dtype=float)[:, k] for k in range(3))
     cx, cz = prise.contact_m
@@ -138,7 +149,17 @@ def cibles_contact(prise: PriseDex3, centre: np.ndarray, axes: np.ndarray,
     for cote, signe in (("left", 1.0), ("right", -1.0)):
         cote_y = signe * (l / 2.0 + DEMI_PAUME_M + prise.saillie_m + ecart_m)
         point = np.asarray(centre, dtype=float) + avance * ex + cote_y * ey + haut * ez
-        sortie[cote] = (point, -signe * ey, ex)
+        n, avant = -signe * ey, ex
+        if lacet_rad:
+            if prise.face_avant_m is None:
+                raise ValueError(f"lacet : la prise {prise.nom} n'a pas de bande de paume au bord avant")
+            k = np.cross(avant, n)
+            k = k / np.linalg.norm(k)       # tourne les doigts vers la normale : vers le flanc
+            kx = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
+            r = np.eye(3) + math.sin(lacet_rad) * kx + (1.0 - math.cos(lacet_rad)) * kx @ kx
+            pivot = point - (cx - (prise.face_avant_m + BANDE_PAUME_FIN_M) / 2.0) * avant
+            point, n, avant = pivot + r @ (point - pivot), r @ n, r @ avant
+        sortie[cote] = (point, n, avant)
     return sortie
 
 
@@ -318,6 +339,26 @@ def tourner_cibles(cibles: Mapping[str, Tuple[np.ndarray, np.ndarray, np.ndarray
     milieu = sum(np.asarray(v[0], dtype=float) for v in cibles.values()) / len(cibles)
     return {c: (milieu + r @ (np.asarray(p, dtype=float) - milieu), r @ np.asarray(n, dtype=float),
                 r @ np.asarray(a, dtype=float)) for c, (p, n, a) in cibles.items()}
+
+
+@dataclass(frozen=True)
+class Variante:
+    """Une variante de prise mesurée au banc W7 seulement (dex3.PRISES ne
+    change pas) : la prise de base (`base`, un nom de dex3.PRISES), chaque
+    main refermée de `lacet_rad` en lacet dès le serrage (cibles_contact), les
+    doigts portés à `doigts_serres` (index 0, 1, majeur 0, 1 de la main
+    gauche ; la droite en miroir) dès le serrage, après la référence des
+    couples (None : ceux de la prise), et les `niveaux` de serrage
+    (niveaux_serrage) où la mesurer."""
+    base: str
+    lacet_rad: float = 0.0
+    doigts_serres: Optional[Tuple[float, float, float, float]] = None
+    niveaux: Tuple[str, ...] = ("port", "12 N vrais")
+    texte: str = ""
+
+
+# Débat du 15/12 (docs/validation_dex3.md §10) : rempli à la décision.
+VARIANTES: Dict[str, Variante] = {}
 
 
 def angle_redressement(leve_m: float, tourne_rad: float, vitesse_rad_s: float,

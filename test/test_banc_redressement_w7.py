@@ -154,7 +154,7 @@ check("La passe redressée sans rien à redresser cette fois : pas un second tir
       and 'res.get("a_redresser") is None' in W7)
 check("La rotation voulue des mains au relevé (mains_tournees_deg), remise à 0 à chaque carton",
       "mains_tournees_deg" in B.COLONNES and W7.count('etat["mains"] = 0.0') == 1
-      and "mains=0.0)" in W7)
+      and "rot_carton=0.0, mains=0.0," in W7)
 compile(W7, "test_isaac_w7_dex3_prise.py", "exec")
 
 print(f"\n{'=' * 66}")
