@@ -3912,8 +3912,11 @@ juste.
     port ; le port reprend, l'alerte de 6° veille.
 
   Le prix : avant, le geste partait et s'arrêtait en butée, laissant le carton
-  un peu moins penché. Désormais, il ne part pas, et les bras ne finissent
-  jamais en butée sous charge, sans réserve pour un resserrage.
+  un peu moins penché. Désormais, il ne part pas vers une butée qu'il
+  n'atteindrait pas ; quand la course suffit tout juste, il va jusqu'à elle (à
+  0,02 rad des bornes, comme avant). Relecture indépendante : plus sûr (pas
+  d'arrêt brusque en plein geste), au prix de plus d'arrêts : c'est de la
+  disponibilité, pas de la sécurité.
   `test_redressement_course` ; huit tests de redressement et de rejeu existants
   inchangés et verts.
 

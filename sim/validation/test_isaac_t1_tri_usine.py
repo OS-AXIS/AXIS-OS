@@ -1465,10 +1465,11 @@ def main():
                           "bassin_vlacet_deg_s",
                           # Essai GPU du 13 décembre 2026, 21 h 34 : le contact réel de
                           # chaque main au port (W8 ne reproduisait pas celui du T1) :
-                          # points (ceux qui portent une impulsion), étendue, forces
-                          # normale et tangentielle, ancres du frottement (PhysX : la
-                          # torsion tient μ·N·écart/2), hauteurs des points depuis le
-                          # centre du carton, formes de la main qui touchent.
+                          # points (ceux qui portent une impulsion), étendue, force
+                          # normale, frottement (aux ancres : PhysX ne le met que là),
+                          # ancres et leur plus grand écart dans un patch (la torsion y
+                          # tient μ·N·écart/2), hauteurs des points depuis le centre du
+                          # carton, formes de la main qui touchent.
                           "contact_points", "contact_actifs", "contact_etendue_m",
                           "contact_etendue_actifs_m", "contact_fn_n", "contact_ft_n",
                           "contact_ancres", "contact_ecart_ancres_m", "contact_z_min_m",
@@ -1596,8 +1597,9 @@ def main():
     def texte_contact():
         """VÉRITÉ SIMULATION : le contact réel des deux mains au dernier pas
         (CapteursContactIsaac.geometrie), pour le journal ; None sans rapport
-        PhysX."""
-        if not capteurs.methode or capteurs.lire("left") is None:
+        PhysX (le capteur de contact d'Isaac, l'autre moyen du juge, ne donne
+        pas les points)."""
+        if not (capteurs.methode or "").startswith("rapport") or capteurs.lire("left") is None:
             return None
         morceaux = []
         for cote_, nom_ in (("left", "G"), ("right", "D")):
@@ -1605,9 +1607,10 @@ def main():
             morceaux.append(f"{nom_} sans contact" if g_ is None else (
                 f"{nom_} {g_['points']} points ({g_['actifs']} portent) sur "
                 f"{100 * g_['etendue_m']:.1f} cm ({100 * g_['etendue_actifs_m']:.1f}), normale "
-                f"{g_['fn_n']:.1f} N, tangentielle {g_['ft_n']:.1f} N"
-                + ("" if g_["ancres"] is None else
-                   f", {g_['ancres']} ancres à {100 * g_['ecart_ancres_m']:.1f} cm")
+                f"{g_['fn_n']:.1f} N, "
+                + ("frottement et ancres inconnus (rapport simple)" if g_["ancres"] is None else
+                   f"frottement {g_['ft_n']:.1f} N, {g_['ancres']} ancres, "
+                   f"{100 * g_['ecart_ancres_m']:.1f} cm au plus entre deux d'un patch")
                 + f", formes {g_['formes'] or '?'}"))
         return " ; ".join(morceaux)
     contact_suivi = {"etat": None, "t": -math.inf}

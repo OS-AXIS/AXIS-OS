@@ -84,7 +84,13 @@ COLONNES = ["t_s", "prise", "niveau", "phase", "couple_nm", "rotation_rel_deg", 
             "paume_g_tot_n", "doigts_g_tot_n", "pouce_g_tot_n",
             "paume_d_tot_n", "doigts_d_tot_n", "pouce_d_tot_n",
             "points_paume_g", "points_paume_d", "etendue_paume_g_m", "etendue_paume_d_m",
-            "couple_doigts_max_nm", "couple_doigts_estime_max_nm"]
+            "couple_doigts_max_nm", "couple_doigts_estime_max_nm",
+            # Relecture du 15/12 : PhysX ne met que la part normale dans
+            # l'impulsion d'un point ; les colonnes *_tot_n valent donc la
+            # normale. Le frottement de chaque partie, lui, est aux ancres du
+            # rapport complet (vide : inconnu) : qui porte le poids, levé.
+            "frottement_paume_g_n", "frottement_doigts_g_n", "frottement_pouce_g_n",
+            "frottement_paume_d_n", "frottement_doigts_d_n", "frottement_pouce_d_n"]
 
 
 def niveaux_serrage(r: ReglagesPrise, masse_kg: float = MASSE_KG) -> List[Tuple[str, str, float]]:
@@ -284,16 +290,17 @@ def jugement_levage(leve_m: float, tourne_rad: float, vitesse_rad_s: float
     """La prise tient-elle le carton levé, avant l'essai de couple ? (vrai,
     texte) : levé de 0,6 × LEVAGE_M au moins, immobile dans les mains
     (BALANCEMENT_DEG_S au plus la dernière seconde), arrêté à POSE_MAX_DEG au
-    plus. Sinon (faux, la raison) : 0 retenu."""
+    plus. Sinon (faux, la raison) : compté 0 (W7 mesure quand même, essai
+    du 13/12)."""
     vit, tour = math.degrees(vitesse_rad_s), math.degrees(tourne_rad)
     if leve_m < 0.6 * LEVAGE_M:
-        return False, "le carton n'a pas suivi le levage, la prise ne le tient pas ; 0 retenu"
+        return False, "le carton n'a pas suivi le levage, la prise ne le tient pas ; compté 0"
     if abs(vit) > BALANCEMENT_DEG_S:
         return False, (f"il tourne encore sous son seul poids ({vit:+.2f}°/s après {TENUE_S:g} s), "
-                       "la prise ne retient même pas son couple ; 0 retenu")
+                       "la prise ne retient même pas son couple ; compté 0")
     if abs(tour) > POSE_MAX_DEG:
         return False, (f"arrêté à {tour:+.2f}° dans les mains, au-delà de {POSE_MAX_DEG:g}° (l'OS "
-                       "arrêterait le port pour le redresser) ; 0 retenu")
+                       "arrêterait le port pour le redresser) ; compté 0")
     return True, f"arrêté à {tour:+.2f}° dans les mains ({vit:+.2f}°/s)"
 
 

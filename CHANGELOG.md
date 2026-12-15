@@ -23,10 +23,14 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
   - Le paradoxe de D (plus on serre, plus le carton penche) est expliqué
     (docs/validation_dex3.md §10).
 - Banc T1 : le contact réel de chaque main est relevé pendant le port
-  (`CapteursContactIsaac.geometrie`) : points, étendue, forces normale et
-  tangentielle, ancres du frottement, formes. 11 colonnes `contact_*` dans
-  `t1_prise.csv`, et des lignes au journal. La force et le point du juge sont
-  inchangés.
+  (`CapteursContactIsaac.geometrie`) : points, étendue, force normale,
+  frottement, ancres et formes. Le frottement se lit aux ancres du rapport
+  complet de PhysX (`banc_prise.releve_physx`), car l'impulsion d'un point n'en
+  porte que la part normale. 11 colonnes `contact_*` dans `t1_prise.csv`, et
+  des lignes au journal. La force et le point du juge sont inchangés.
+- Banc W7 : le frottement de chaque partie de la main (paume, doigts, pouce),
+  aux ancres, au relevé et au texte du levage, pour savoir qui porte le poids.
+  Les colonnes `*_tot_n` valaient la normale.
 - OS : avant de commencer, le redressement au port rejoue son geste sans rien
   commander (`ManipulationService._course_redressement`).
   - Course insuffisante pour remettre le carton à `redressee_deg` près : le

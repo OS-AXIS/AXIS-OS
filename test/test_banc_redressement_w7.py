@@ -58,8 +58,11 @@ check("L'essai de couple se fait dès que le carton est levé (0,6 × LEVAGE_M),
       i_tient < i_leve < i_couple and "else:" not in W7[i_tient:i_couple].split("if leve >= 0.6")[0])
 check("Le mesuré est rendu et dit ; le compté reste 0 si la règle des 3° ne passe pas",
       'sortie["mesure"] = ret' in W7 and "if tient:\n                sortie[\"retenu\"] = ret" in W7
-      and "sortie.update(retenu=0.0" in W7 and "mesuré tel quel, compté 0 (règle des" in W7
-      and "mesuré {res['mesure']:.3f} N·m, compté" in W7)
+      and "sortie.update(retenu=0.0" in W7 and "mesuré tel quel, non compté (règle des" in W7
+      and "mesuré {res['mesure']:.3f} N·m, compté" in W7
+      and all(t.endswith("compté 0") for _, t in (B.jugement_levage(0.0, 0.0, 0.0),
+                                                   B.jugement_levage(0.05, 0.0, d(1.0)),
+                                                   B.jugement_levage(0.05, d(4.0), 0.0))))
 
 section("2. Quand et de combien l'OS redresserait")
 cas = [((0.05, d(2.25), d(0.03)), None, "sous 3° : la règle passe, rien à redresser"),
@@ -141,6 +144,14 @@ check("Le geste : les deux mains autour de leur ligne (viser, B.tourner_cibles),
       and "0.5 * (1.0 - math.cos(math.pi * f))" in SERVICE
       and 'vu = rotation_relative(rc_s, rm_s)[0] + etat["mains"]' in W7
       and "B.jugement_levage(leve, vu, B.vitesse_fin(releve_redresse))" in W7)
+check("Un bras qui n'y arrive pas pendant le geste (IK sans solution) : le geste s'arrête à l'angle "
+      "atteint, seul compté dans la rotation que voit l'OS (relecture du 15/12), et c'est dit",
+      'ik_ok["oui"] = False' in W7 and 'bloque, etat["mains"] = True, fait' in W7
+      and "un bras n'allait pas plus loin" in W7)
+check("La passe redressée sans rien à redresser cette fois : pas un second tirage plus favorable, "
+      "compté au plus le premier essai mesuré tel quel",
+      'res["retenu"] = min(res["retenu"], premier["mesure"])' in W7
+      and 'res.get("a_redresser") is None' in W7)
 check("La rotation voulue des mains au relevé (mains_tournees_deg), remise à 0 à chaque carton",
       "mains_tournees_deg" in B.COLONNES and W7.count('etat["mains"] = 0.0') == 1
       and "mains=0.0)" in W7)
