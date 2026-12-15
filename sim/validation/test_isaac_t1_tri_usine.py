@@ -1462,7 +1462,17 @@ def main():
                           # ligne d'avant ; sa vitesse de lacet), pour vérifier le
                           # modèle du robot simulé (robot_simule, MARCHE_PAS_HZ).
                           "bassin_vx_m_s", "bassin_ax_min_m_s2", "bassin_ax_max_m_s2",
-                          "bassin_vlacet_deg_s"])
+                          "bassin_vlacet_deg_s",
+                          # Essai GPU du 13 décembre 2026, 21 h 34 : le contact réel de
+                          # chaque main au port (W8 ne reproduisait pas celui du T1) :
+                          # points (ceux qui portent une impulsion), étendue, forces
+                          # normale et tangentielle, ancres du frottement (PhysX : la
+                          # torsion tient μ·N·écart/2), hauteurs des points depuis le
+                          # centre du carton, formes de la main qui touchent.
+                          "contact_points", "contact_actifs", "contact_etendue_m",
+                          "contact_etendue_actifs_m", "contact_fn_n", "contact_ft_n",
+                          "contact_ancres", "contact_ecart_ancres_m", "contact_z_min_m",
+                          "contact_z_max_m", "contact_formes"])
     pas_releve = [0]
     suivi_port = {"actif": False}
     # La base à chaque pas (relever_prise) : (instant, position, cap) d'avant, sa
@@ -1565,6 +1575,15 @@ def main():
             pt_ = capteurs.point(cote_) if capteurs.methode else None
             rel_p = (None,) * 3 if pt_ is None or centre_ is None else \
                 tuple(vers_robot(np.asarray(pt_, dtype=float)) - centre_)
+            g_ = capteurs.geometrie(cote_) if capteurs.methode else None
+            zs_ = [] if g_ is None or centre_ is None else \
+                [float(vers_robot(np.asarray(q_, dtype=float))[2] - centre_[2]) for q_ in g_["pts"]]
+            contact_ = ([""] * 11 if g_ is None else
+                        [str(g_["points"]), str(g_["actifs"])]
+                        + [f3(g_[k]) for k in ("etendue_m", "etendue_actifs_m", "fn_n", "ft_n")]
+                        + ["" if g_["ancres"] is None else str(g_["ancres"]),
+                           f3(g_["ecart_ancres_m"]), f3(min(zs_) if zs_ else None),
+                           f3(max(zs_) if zs_ else None), g_["formes"]])
             csv_prise.writerow(
                 [f"{t:.3f}", rel_["phase"], rel_["sous_phase"] or "", cote_, tri.etat]
                 + [f3(v) for v in (m_["normale"], *f_, m_["serrage"], juge_,
@@ -1572,7 +1591,26 @@ def main():
                 + [f3(m_["couples"].get(f"{cote_}_{a}_joint")) for a in ARTIC_CSV]
                 + [f3(m_["angles"].get(f"{cote_}_{a}_joint")) for a in ARTIC_CSV]
                 + [f3(v) for v in (*lig_, *ch_, rel_["rotation_vue"], *ori_, *rel_c, *rel_p, *port_,
-                                   *axes_, *base_ligne)])
+                                   *axes_, *base_ligne)]
+                + contact_)
+    def texte_contact():
+        """VÉRITÉ SIMULATION : le contact réel des deux mains au dernier pas
+        (CapteursContactIsaac.geometrie), pour le journal ; None sans rapport
+        PhysX."""
+        if not capteurs.methode or capteurs.lire("left") is None:
+            return None
+        morceaux = []
+        for cote_, nom_ in (("left", "G"), ("right", "D")):
+            g_ = capteurs.geometrie(cote_)
+            morceaux.append(f"{nom_} sans contact" if g_ is None else (
+                f"{nom_} {g_['points']} points ({g_['actifs']} portent) sur "
+                f"{100 * g_['etendue_m']:.1f} cm ({100 * g_['etendue_actifs_m']:.1f}), normale "
+                f"{g_['fn_n']:.1f} N, tangentielle {g_['ft_n']:.1f} N"
+                + ("" if g_["ancres"] is None else
+                   f", {g_['ancres']} ancres à {100 * g_['ecart_ancres_m']:.1f} cm")
+                + f", formes {g_['formes'] or '?'}"))
+        return " ; ".join(morceaux)
+    contact_suivi = {"etat": None, "t": -math.inf}
     print(f"  juge des contacts (vérité simulation) : "
           + (f"actif ({capteurs.methode}) sur {capteurs.corps}" if juge else "indisponible")
           + (f" — {' ; '.join(capteurs.raisons)}" if capteurs.raisons else ""), flush=True)
@@ -1912,6 +1950,18 @@ def main():
         # réels relevés pendant la FERMETURE ; lacet réel du carton à chaque
         # phase (tourne-t-il pendant la prise ?).
         relever_prise(sim_t[0])
+        # Le contact réel des mains (essai du 13/12) : à l'entrée en serrage, levage,
+        # ramené et port, puis toutes les 5 s au port.
+        e_c = manip.etat
+        if e_c in (Etat.SERRAGE, Etat.LEVAGE, Etat.RAMENER, Etat.TENU) and (
+                e_c is not contact_suivi["etat"]
+                or (e_c is Etat.TENU and sim_t[0] - contact_suivi["t"] >= 5.0)):
+            tc_ = texte_contact()
+            if tc_:
+                journaliser(f"[{sim_t[0]:7.1f}s] juge (vérité simulation), contact "
+                            f"({e_c.name.lower()}) : {tc_}")
+            contact_suivi["t"] = sim_t[0]
+        contact_suivi["etat"] = e_c
         if juge is not None:
             e_ = manip.etat
             if e_ is Etat.PLACEMENT and not juge.en_cours:

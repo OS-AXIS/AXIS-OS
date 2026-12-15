@@ -407,6 +407,34 @@ class JugeContacts:
         return lignes
 
 
+def geometrie_contact(releve: Dict[str, object], dt: float, avec_ancres: bool
+                      ) -> Dict[str, object]:
+    """Le contact d'une main, d'un relevé PhysX : `pts` (positions, monde),
+    `actifs` (ceux qui portent une impulsion), `fn` (somme des impulsions le
+    long de la normale de chaque point), `ft` (somme de leurs parts
+    tangentielles, vecteur), `formes` (noms des formes de la main qui
+    touchent), `ancres` (positions des ancres du frottement). Rend le nombre
+    de points et d'actifs, l'étendue (m, la plus grande distance entre deux
+    points ; idem des actifs), les forces normale et tangentielle (N), les
+    ancres (nombre et écart, m ; None sans rapport complet), les formes et
+    les points eux-mêmes (`pts`).
+    Le frottement en torsion d'un patch à deux ancres tient μ·N·écart/2
+    (PhysX 5, frottement « patch ») : c'est l'écart des ancres qui compte,
+    pas l'aire."""
+    import numpy as np
+
+    def etendue(pts):
+        return max((math.dist(u, v) for u in pts for v in pts), default=0.0)
+    ancres = releve.get("ancres") or []
+    return {"points": len(releve["pts"]), "actifs": len(releve["actifs"]),
+            "etendue_m": etendue(releve["pts"]), "etendue_actifs_m": etendue(releve["actifs"]),
+            "fn_n": abs(float(releve["fn"])) / dt,
+            "ft_n": float(np.linalg.norm(releve["ft"])) / dt,
+            "ancres": len(ancres) if avec_ancres else None,
+            "ecart_ancres_m": etendue(ancres) if avec_ancres else None,
+            "formes": ",".join(sorted(releve["formes"])), "pts": list(releve["pts"])}
+
+
 class CapteursContactIsaac:
     """Force de contact de chaque main avec les cartons, dans Isaac Sim.
 
@@ -429,6 +457,10 @@ class CapteursContactIsaac:
         # contact. Où la main touche-t-elle le carton (ReglagesPrise.contact_main_m) ?
         self._point: Dict[str, Optional[Tuple[float, float, float]]] = {"left": None,
                                                                         "right": None}
+        # Le contact réel de chaque main (essai du 13/12 : W8 ne reproduit pas
+        # le contact du T1, il faut le mesurer au port) : geometrie(cote).
+        self._geom: Dict[str, Optional[Dict[str, object]]] = {"left": None, "right": None}
+        self._complet = True              # rapport complet (ancres du frottement) tant qu'il marche
         self._capteurs: Dict[str, object] = {}
         self._abonnement = None
         self._physx = None
@@ -497,16 +529,25 @@ class CapteursContactIsaac:
                 self.raisons.append(f"capteur {cote} : {type(exc).__name__}: {exc}")
                 self.methode = None
 
-    def _sur_contacts(self, entetes, donnees) -> None:
+    def _sur_contacts(self, entetes, donnees, ancres=None) -> None:
+        import numpy as np
         from pxr import PhysicsSchemaTools
         force = {"left": 0.0, "right": 0.0}
         somme = {"left": [0.0, 0.0, 0.0, 0.0], "right": [0.0, 0.0, 0.0, 0.0]}
+        releve = {c: {"pts": [], "actifs": [], "fn": 0.0, "ft": np.zeros(3), "formes": set(),
+                      "ancres": []} for c in ("left", "right")}
         for h in entetes:
             a = str(PhysicsSchemaTools.intToSdfPath(h.actor0))
             b = str(PhysicsSchemaTools.intToSdfPath(h.actor1))
             for cote, corps in self.corps.items():
                 if (a.startswith(corps) and any(b.startswith(c) for c in self._cartons)) or \
                         (b.startswith(corps) and any(a.startswith(c) for c in self._cartons)):
+                    r_ = releve[cote]
+                    try:
+                        forme = h.collider0 if a.startswith(corps) else h.collider1
+                        r_["formes"].add(str(PhysicsSchemaTools.intToSdfPath(forme)).rsplit("/", 1)[-1])
+                    except Exception:            # noqa: BLE001 — en-tête sans formes
+                        pass
                     for i in range(h.contact_data_offset,
                                    h.contact_data_offset + h.num_contact_data):
                         imp = donnees[i].impulse
@@ -517,9 +558,51 @@ class CapteursContactIsaac:
                             for k in range(3):
                                 somme[cote][k] += f_ * float(pos[k])
                             somme[cote][3] += f_
+                        if pos is not None:
+                            p_ = [float(pos[k]) for k in range(3)]
+                            r_["pts"].append(p_)
+                            if f_ > 0.0:
+                                r_["actifs"].append(p_)
+                        nrm = getattr(donnees[i], "normal", None)
+                        if nrm is not None:
+                            # L'impulsion sur la main (l'en-tête peut la donner
+                            # premier ou second acteur) : les parts tangentielles
+                            # de ses formes s'ajoutent alors dans le même sens.
+                            v_ = np.array([float(imp[k]) for k in range(3)]) * (
+                                1.0 if a.startswith(corps) else -1.0)
+                            n_ = np.array([float(nrm[k]) for k in range(3)])
+                            r_["fn"] += abs(float(v_ @ n_))
+                            r_["ft"] = r_["ft"] + (v_ - float(v_ @ n_) * n_)
+                    if ancres is not None:
+                        for i in range(getattr(h, "friction_anchors_offset", 0),
+                                       getattr(h, "friction_anchors_offset", 0)
+                                       + getattr(h, "num_friction_anchors_data", 0)):
+                            r_["ancres"].append([float(ancres[i].position[k]) for k in range(3)])
         self._force = force
         self._point = {c: (tuple(v / s_[3] for v in s_[:3]) if s_[3] > 0.0 else None)
                        for c, s_ in somme.items()}
+        self._geom = {c: geometrie_contact(r_, self.dt, ancres is not None) if r_["pts"] else None
+                      for c, r_ in releve.items()}
+
+    def geometrie(self, cote: str) -> Optional[Dict[str, object]]:
+        """Le contact réel de la main `cote` au dernier relevé (geometrie_contact),
+        None sans contact ou sans rapport PhysX."""
+        return self._geom.get(cote) if self.methode and self.methode.startswith("rapport") \
+            else None
+
+    def _releve(self):
+        """Le rapport du dernier pas : complet (avec les ancres du frottement :
+        get_full_contact_report) s'il existe et marche, sinon le simple."""
+        if self._complet and hasattr(self._physx, "get_full_contact_report"):
+            try:
+                entetes, donnees, ancres = self._physx.get_full_contact_report()[:3]
+                return entetes, donnees, ancres
+            except Exception as exc:             # noqa: BLE001 — le simple, pour toujours
+                self.raisons.append(f"rapport complet (ancres) : {type(exc).__name__}: {exc} ; "
+                                    f"rapport simple, sans ancres")
+        self._complet = False
+        entetes, donnees = self._physx.get_contact_report()[:2]
+        return entetes, donnees, None
 
     def point(self, cote: str) -> Optional[Tuple[float, float, float]]:
         """Point de contact réel de la main `cote` au dernier relevé (repère
@@ -535,7 +618,7 @@ class CapteursContactIsaac:
         if self.methode.startswith("rapport"):
             if cote == "left" and self._abonnement is None:
                 try:
-                    self._sur_contacts(*self._physx.get_contact_report())
+                    self._sur_contacts(*self._releve())
                 except Exception as exc:         # noqa: BLE001
                     self.raisons.append(f"relevé du rapport de contact : {exc}")
                     self.methode = None
