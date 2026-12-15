@@ -69,6 +69,7 @@ OUTIL_BASCULE_DEG = 2.0
 FROTTEMENT_MAINS = 0.8
 
 COLONNES = ["t_s", "prise", "niveau", "phase", "couple_nm", "rotation_rel_deg", "rotation_carton_deg",
+            "mains_tournees_deg",
             "force_vraie_g_n", "force_vraie_d_n", "force_lue_g_n", "force_lue_d_n",
             "paume_g_n", "doigts_g_n", "pouce_g_n", "paume_d_n", "doigts_d_n", "pouce_d_n",
             "enfoncement_g_m", "enfoncement_d_m", "reserve_plafonds_nm", "carton_z_m",
@@ -294,6 +295,38 @@ def jugement_levage(leve_m: float, tourne_rad: float, vitesse_rad_s: float
         return False, (f"arrêté à {tour:+.2f}° dans les mains, au-delà de {POSE_MAX_DEG:g}° (l'OS "
                        "arrêterait le port pour le redresser) ; 0 retenu")
     return True, f"arrêté à {tour:+.2f}° dans les mains ({vit:+.2f}°/s)"
+
+
+def tourner_cibles(cibles: Mapping[str, Tuple[np.ndarray, np.ndarray, np.ndarray]],
+                   axe: np.ndarray, angle_rad: float
+                   ) -> Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """Les cibles des mains (cibles_contact : point, normale, direction des
+    doigts) tournées ensemble de `angle_rad` autour de la ligne des mains : la
+    droite de direction `axe` passant par le milieu des deux points (le
+    redressement de l'OS au port)."""
+    k = np.asarray(axe, dtype=float)
+    k = k / np.linalg.norm(k)
+    kx = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
+    r = np.eye(3) + math.sin(angle_rad) * kx + (1.0 - math.cos(angle_rad)) * kx @ kx
+    milieu = sum(np.asarray(v[0], dtype=float) for v in cibles.values()) / len(cibles)
+    return {c: (milieu + r @ (np.asarray(p, dtype=float) - milieu), r @ np.asarray(n, dtype=float),
+                r @ np.asarray(a, dtype=float)) for c, (p, n, a) in cibles.items()}
+
+
+def angle_redressement(leve_m: float, tourne_rad: float, vitesse_rad_s: float,
+                       r: ReglagesPrise) -> Optional[float]:
+    """Ce dont l'OS tournerait les mains (rad) pour redresser ce carton au port
+    (service._redresser_port, un premier redressement) : levé, arrêté
+    (BALANCEMENT_DEG_S), tourné dans les mains de plus de POSE_MAX_DEG mais
+    sous l'alerte (min(rotation_max_deg, rotation_vue_max_deg) : au-delà,
+    jamais de redressement) et à redressement_max_deg + redressee_deg au plus ;
+    l'opposé de sa rotation, redressement_max_deg au plus. None sinon."""
+    tour = abs(math.degrees(tourne_rad))
+    if (leve_m < 0.6 * LEVAGE_M or abs(math.degrees(vitesse_rad_s)) > BALANCEMENT_DEG_S
+            or tour <= POSE_MAX_DEG or tour >= min(r.rotation_max_deg, r.rotation_vue_max_deg)
+            or tour - r.redressee_deg > r.redressement_max_deg):
+        return None
+    return -math.copysign(math.radians(min(tour, r.redressement_max_deg)), tourne_rad)
 
 
 def retenu(glissements: Mapping[int, Optional[float]],
