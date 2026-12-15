@@ -571,14 +571,16 @@ def main():
         return min(limites[j].torque_max - abs(tau[j]) for c in BRAS for j in BRAS[c] if j in tau)
 
     def mesurer_niveau(nom_prise, prise, chaines, niveau, grandeur, valeur, redresser=False,
-                       variante=None):
+                       variante=None, valeur_levage=None):
         """Un serrage d'une prise : le carton posé, les mains en place, la
         référence des couples, le serrage, le levage (redressé ensuite comme
         l'OS au port si `redresser` et s'il y a lieu), l'essai de couple, le
         carton reposé et les mains rouvertes. Rend {retenu : le compté,
         mesure : le mesuré, a_redresser : l'angle de B.angle_redressement,
         texte}. `variante` (B.Variante) : dès le serrage, les mains refermées
-        en lacet et les doigts serrés comme elle le dit."""
+        en lacet et les doigts serrés comme elle le dit. `valeur_levage` :
+        serré et levé à ce serrage, puis serré à `valeur`, levé (la séquence
+        de l'OS : B.niveaux_sequence_os)."""
         etat.update(phase="pose du carton", couple=0.0, rot=0.0, rot_carton=0.0, mains=0.0,
                     lacet=0.0)
         pose_base = dex3.pose_prise(prise, limites_doigts)
@@ -681,19 +683,22 @@ def main():
         limite_plafonds = {"vu": False}
         reserve_min = RESERVE_OS_NM if grandeur == "lu" else RESERVE_COMPARAISON_NM
 
+        cible = {"n": valeur if valeur_levage is None else valeur_levage}
+
         def serrer(haut):
-            """Un pas du serrage vers `valeur` (lu ou vrai), dans la réserve des
+            """Un pas du serrage vers cible["n"] (lu ou vrai : `valeur`, ou
+            `valeur_levage` jusqu'en haut du levage), dans la réserve des
             plafonds ; rend l'écart à la force visée (N)."""
             nonlocal ecart
             lu, vrai, reserve = lire()
             f = float(np.mean(lu if grandeur == "lu" else vrai))
-            v = max(-SERRAGE_VITESSE, min(SERRAGE_VITESSE, SERRAGE_GAIN * (valeur - f)))
+            v = max(-SERRAGE_VITESSE, min(SERRAGE_VITESSE, SERRAGE_GAIN * (cible["n"] - f)))
             if reserve < reserve_min and v > 0.0:
                 v, limite_plafonds["vu"] = 0.0, True
             ecart -= v * cfg.control_dt
             etat["ecart"] = (ecart, ecart)
             viser(ecart, haut, tangentiel=True)
-            return valeur - f
+            return cible["n"] - f
 
         etat["phase"] = "serrage"
         if variante is not None:
@@ -747,6 +752,26 @@ def main():
             rot, rot_c = rotation_relative(rc_s, rm_s)   # au relevé, pendant le levage aussi
             etat.update(rot=rot, rot_carton=rot_c)
             pas()
+        serre_port = ""
+        if valeur_levage is not None:
+            # La séquence de l'OS : levé au serrage de prise, puis serré au port,
+            # levé, tenu 1 s à la cible ; la rotation depuis le début du levage.
+            etat["phase"] = "serrage au port"
+            cible["n"] = valeur
+            t0, tenu_p = sim_t[0], None
+            while sim_t[0] - t0 < SERRAGE_MAX_S and etat["chute"] is None:
+                reste = serrer(B.LEVAGE_M)
+                rot, rot_c = rotation_relative(rc_s, rm_s)
+                etat.update(rot=rot, rot_carton=rot_c)
+                pas()
+                if abs(reste) < SERRAGE_TOL_N or (limite_plafonds["vu"] and reste > 0.0):
+                    tenu_p = tenu_p if tenu_p is not None else sim_t[0]
+                    if sim_t[0] - tenu_p >= 1.0:
+                        break
+                else:
+                    tenu_p = None
+            serre_port = (f" ; levé à {np.mean(lu_s):.1f} N lus, puis serré au port, levé : "
+                          f"{np.mean(etat['lu']):.1f} N lus, {np.mean(etat['vrai']):.1f} vrais")
         # Tenue (§9.3) : levé, serrage gardé, B.TENUE_S de plus ; tenu en
         # pendule, il se balance au levage puis s'arrête ; qui glisse continue.
         etat["phase"] = "tenue"
@@ -812,7 +837,7 @@ def main():
                 f"{k} " + ("?" if frott.get((c, k)) is None else f"{frott[(c, k)]:.1f}")
                 for k in ("paume", "doigts", "pouce"))
             for c in ("left", "right"))
-        texte_base = (f"serrage {atteint} ; levé de {100 * leve:.1f} cm, tourné de "
+        texte_base = (f"serrage {atteint}{serre_port} ; levé de {100 * leve:.1f} cm, tourné de "
                       f"{math.degrees(tourne):+.2f}° dans les mains ; contacts au serrage, normal/total : "
                       f"{contacts_txt} ; frottement levé (N, aux ancres ; ? inconnu) : {porte_txt}")
         # Mains en place et serrage atteint : un carton qui ne suit pas le
@@ -854,6 +879,7 @@ def main():
                 f"{math.degrees(essai.residus.get(s, float('nan'))):+.2f}°)"
                 for s in (1, -1) if s in essai.au_repere)
             sortie["mesure"] = ret
+            sortie["seuil"] = B.retenu_statique(essai.seuils)
             if tient:
                 sortie["retenu"] = ret
             sortie["texte"] += (
@@ -861,6 +887,12 @@ def main():
                     f" ; retenu au-delà du poids {ret:.3f} N·m ({ret / B.POUSSEE_PAS_NM:.1f} poussées)"
                     if ret is not None else " ; essai inachevé")
                 + (f" ; à {essai.couple_repere:.2f} N·m, rotation {repere}" if repere else "")
+                + (f" ; seuil quasi statique (la rotation s'arrête, couple redescendant) : "
+                   + ", ".join(f"{'+' if s > 0 else '−'} {essai.seuils[s]:.3f}" for s in (1, -1)
+                               if s in essai.seuils)
+                   + (f" N·m → {sortie['seuil']:.3f} N·m ({sortie['seuil'] / B.POUSSEE_PAS_NM:.1f} "
+                      f"poussées)" if sortie["seuil"] is not None else " N·m")
+                   if essai.seuils else "")
                 + ("" if tient else f" — mesuré tel quel, non compté (règle des {B.POSE_MAX_DEG:g}°)"))
         # Carton reposé, mains rouvertes.
         etat["phase"] = "repose"
@@ -941,7 +973,7 @@ def main():
                 pas()
             mesures[nom_prise] = {}
             res = {}
-            for niveau, grandeur, valeur in niveaux:
+            for niveau, grandeur, valeur, valeur_levage in niveaux:
                 # Penché au-delà de 3° mais arrêté, sous l'alerte : le même serrage
                 # repris, redressé juste après le levage comme l'OS au port, puis
                 # mesuré ; c'est ce chiffre-là qui compte.
@@ -951,7 +983,7 @@ def main():
                     etat["niveau"] = f"{niveau} redressé" if redresser else niveau
                     premier = None if not redresser else res
                     res = mesurer_niveau(nom_prise, prise, chaines, niveau, grandeur, valeur,
-                                         redresser, variante)
+                                         redresser, variante, valeur_levage)
                     if (premier is not None and res.get("a_redresser") is None
                             and premier.get("mesure") is not None and res.get("retenu") is not None):
                         # Pas penché cette fois : un second essai ne compte pas
@@ -972,15 +1004,16 @@ def main():
         for nom_prise, prise in dex3.PRISES.items():
             if raisons_non_mesure or etat["chute"] is not None:
                 break
-            mesurer_prise(nom_prise, prise, B.niveaux_serrage(r_os))
+            mesurer_prise(nom_prise, prise, [(*n, None) for n in B.niveaux_serrage(r_os)])
         # Les variantes du banc (débat du 15/12, docs/validation_dex3.md §10) :
         # la prise de base refermée en lacet, ou les doigts préchargés.
+        disponibles = {n[0]: (*n, None) for n in B.niveaux_serrage(r_os)}
+        disponibles.update({n[0]: n for n in B.niveaux_sequence_os(r_os)})
         for nom_var, var in B.VARIANTES.items():
             if raisons_non_mesure or etat["chute"] is not None:
                 break
             print(f"  [{sim_t[0]:6.1f}s] variante {nom_var} : {var.texte}", flush=True)
-            mesurer_prise(nom_var, dex3.PRISES[var.base],
-                          [n for n in B.niveaux_serrage(r_os) if n[0] in var.niveaux], var)
+            mesurer_prise(nom_var, dex3.PRISES[var.base], [disponibles[n] for n in var.niveaux], var)
     finally:
         outil.appliquer(np.zeros(3))
         if video_ok:
@@ -997,7 +1030,9 @@ def main():
     for nom_prise, niveau, res in detail:
         if res.get("mesure") is not None:
             print(f"  {nom_prise:3s} {niveau:20s} mesuré {res['mesure']:.3f} N·m, compté "
-                  f"{res['retenu']:.3f} N·m")
+                  f"{res['retenu']:.3f} N·m"
+                  + (f", seuil quasi statique {res['seuil']:.3f} N·m" if res.get("seuil") is not None
+                     else ""))
     for ligne in hors.bilan():
         print(f"  {ligne}")
     choix, lignes = B.choisir(mesures) if not raisons_non_mesure else (None, [])

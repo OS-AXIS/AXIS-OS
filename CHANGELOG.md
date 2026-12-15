@@ -31,6 +31,16 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 - Banc W7 : le frottement de chaque partie de la main (paume, doigts, pouce),
   aux ancres, au relevé et au texte du levage, pour savoir qui porte le poids.
   Les colonnes `*_tot_n` valaient la normale.
+- Banc W7, décision du débat Dex3 (docs/validation_dex3.md §10.4) :
+  - variantes de D mesurées au banc seulement (`banc_dex3_prise.VARIANTES`),
+    `dex3.PRISES` inchangé : D+ (index et majeur préchargés à (-0,36 ; -0,41))
+    en tête, répétée, et D refermée de 4° en lacet en repli ;
+  - un niveau qui suit la séquence de l'OS : levé au serrage de prise, puis
+    serré au port ;
+  - le seuil quasi statique de l'essai de couple, à côté du chiffre au 1° : la
+    rampe mesurait un fluage (D au plancher : 0,266 au 1°, seuil 0,165) ;
+  - l'ouverture mesurée de chaque main ;
+  - critères A à E fixés avant l'essai.
 - OS : avant de commencer, le redressement au port rejoue son geste sans rien
   commander (`ManipulationService._course_redressement`).
   - Course insuffisante pour remettre le carton à `redressee_deg` près : le

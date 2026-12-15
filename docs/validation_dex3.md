@@ -763,3 +763,108 @@ bash ~/AXIS-OS/deploy/machine_gpu/lancer_t1.sh 600 4 --masse-carton 0.5
 - **Le plan des mains à plat** échoue sans bruit si un bras n'y arrive pas (les
   mains restent alors comme avant) ; le journal le dit en creux (pas de ligne
   « mains à plat »).
+
+## 10. Essai W7 du 13 décembre 2026, 21 h 18 : le paradoxe de D, et un banc qui mesure toujours
+
+### 10.1 Mesuré (forces vraies par main, gauche / droite)
+
+| D | plancher (6,7 lus / 6,9 vrais N) | port (11,1 / 12,5) | 12 N vrais (9,4 / 11,9) |
+|---|---|---|---|
+| paume / doigts | 2,1-2,2 / 4,6-5,0 N | 8,5-9,4 / 3,3-3,8 N | 7,7-8,9 / 3,3-3,9 N |
+| paume gauche | 4 points sur 3,1 cm | 4 points sur 2,4 cm | 2,5 cm |
+| carton au levage, fin de tenue | −2,25° (arrêté) | +3,60° (arrêté) | +3,37° (arrêté) |
+| retenu au-delà du poids | 0,266 N·m (+ 0,266, − 0,354) : 2,05 poussées, **passe de 2 %** | non mesuré (règle des 3° : 0 compté) | non mesuré |
+
+A : +19,5° (échoue). A' : +3,35 / +5,98 / +2,96°, 0,108 N·m à 12 N. C : +16 à +17,8° (échoue).
+Aucune limite de l'URDF dépassée ; aucun refus des garde-fous.
+
+### 10.2 Le paradoxe : plus on serre, plus le carton penche
+
+- **La paume ne porte qu'à son bord avant.** Sur le maillage, son seul relief est une bande à 4,1-4,94 cm le long de la
+  paume (±1,56 cm de haut) ; le reste est en retrait de 0,7 à 3 mm. La face avant du carton passant à 4,6 cm, il reste
+  une bande verticale de ~3 cm (les « 4 points sur 3,1 cm »), à **9,8 cm devant le centre de gravité**. Les bouts de
+  l'index et du majeur sont, eux, 1,7 cm derrière lui.
+- **Serrer plus fait basculer la main sur cette arête.** Entre plancher et port, le bras pousse 5,6 N de plus par main,
+  à 2,2 cm le long de la paume, derrière la bande : la main pivote sur l'arête avant et s'ouvre (lacet 2,3° → 3,5° →
+  5°). Les bouts s'écartent du flanc (4,6 → 7 → 10 mm) et perdent 0,18 N par mm : les doigts **descendent** de 5,5 à
+  3,3-3,8 N. Le surcroît va à la paume.
+- **Or ce sont les bouts qui retiennent.** Dans le sens faible (+, le côté loin du robot qui descend), le couple du
+  poids autour de la bande (~0,48 N·m) n'est retenu que par le frottement des bouts, à 11,5 cm. Analyse limite de
+  Coulomb calée sur les deux mesures (μ effectif 0,60) : C+ ≈ 0,138·N_doigts + 0,019·N_paume − 0,48 N·m par main —
+  un newton aux bouts vaut sept newtons à la paume. Au port : ~0,19 N·m (1,45 poussée), même redressée.
+- **Le sens de rotation suit le contact le plus chargé** : au plancher les bouts (le centre de gravité est derrière
+  eux : −2,3°) ; au port la bande (devant : +3,5°, comme A, mais arrêté par les bouts au lieu de +19,5°).
+- La paume « réduite à 2,4 cm » n'est qu'un indice faible (les points comptent aussi des contacts à 0 N) ; la droite
+  reste à 4,2 cm tout du long.
+
+### 10.3 Ce qui change au banc W7
+- L'essai de couple se fait **toujours** une fois le carton levé : le vrai chiffre, même penché, est dit à côté du
+  verdict des 3°, qui seul décide du compté.
+- Penché au-delà de 3° mais arrêté et sous l'alerte (6°), le même serrage est repris dans une passe « redressé » :
+  juste après le levage, les deux mains tournent ensemble autour de leur ligne comme l'OS au port (réglages de
+  l'OS : 3°/s, départ et arrêt en douceur, 0,5 s d'attente, 10° au plus), puis le carton est tenu 2 s, jugé par la même
+  règle sur la rotation que voit l'OS, et mesuré. C'est ce chiffre-là qui compte. Poses redressées atteignables (D :
+  marges ≥ 0,4 rad à ±3,6°).
+- Le frottement de chaque partie de la main (paume, doigts, pouce), lu aux ancres du rapport complet de PhysX (la seule
+  place où il le met : l'impulsion d'un point n'en porte que la part normale ; relecture indépendante du 15/12) : qui
+  porte le poids, levé. C'est la force nette : la torsion d'une paume, faite de forces opposées, s'y annule.
+- Le seuil quasi statique, à côté du chiffre au glissement de 1° (EssaiCouple.seuils) : le couple sous lequel la
+  rotation s'arrête pendant que le couple redescend. La rampe de 0,10 N·m/s mesure un fluage : D au plancher tournait
+  dès ~0,15 N·m (0,12°/s), à 0,51°/s à 0,20 N·m, et s'arrêtait sous 0,165 N·m en redescendant ; ses 0,266 N·m « au
+  1° » viennent de la rampe. Le seuil, lui, ne dépend pas d'elle (à ~0,02 N·m près, par défaut : prudent).
+- Des variantes de prise mesurées au banc seulement (banc_dex3_prise.Variante, VARIANTES ; dex3.PRISES ne change pas) :
+  la main refermée en lacet autour de la bande de sa paume, les doigts serrés plus fort, appliqués dès le serrage,
+  après la référence des couples ; l'ouverture mesurée de chaque main (le lacet de ses doigts par rapport au flanc).
+- Un niveau qui suit la séquence de l'OS (NIVEAU_PORT_OS) : serré et levé au serrage de prise (force_serrage_n,
+  8 N lus), puis serré au port, levé. Le banc levait au serrage final ; l'OS non, et le carton tourne au levage.
+
+### 10.4 Le débat, et la décision
+
+Trois avocats et un contradicteur (agents indépendants), sur le même dossier :
+
+| thèse | prévu au port | pour | contre |
+|---|---|---|---|
+| D+ : index et majeur préchargés à (-0,36 ; -0,41) | ~6,6 N par main aux bouts, 0,52 N·m (0,415 avec une paume ponctuelle) | le gain vient des bouts, contacts séparés à 11,5 cm de levier, pas de la torsion que PhysX prête ; quatre nombres hors de dex3.PRISES | au plancher, les doigts portent seuls : le sens − tombe à 0,10-0,23 ; l'index à 0,44 N·m arrêté par le flanc (vrai Dex3-1 : 0,49) ; levé à 8 N, l'OS passe par un « trou » |
+| D refermée de 3 à 5° en lacet | 0,43 (3°) à 0,57 N·m (5°) | modèle de souplesse sans calage qui retrouve les forces des doigts à 0,1 N près ; doigts moins chargés | dépend de la raideur du vrai bras (30 % plus souple : 0,264 à 3°) et d'une correction à mesurer |
+| D au plancher pour la Dex3 | 0,266 mesuré au 1° | seule mesure qui passe, sur la voie ouverte par l'utilisateur | seuil quasi statique 0,165 ; il faudrait prendre à 6 N, sous le facteur 2 jusqu'à la pesée |
+
+Le contradicteur : l'essai de couple mesure un fluage ; la paume gauche n'a qu'une ancre au port (points sur 2,4 cm) ;
+le banc ne suit pas la séquence de l'OS ; la thèse du plancher ne survit pas. **Décision : D+ en tête, répétée ; D
+refermée de 4° en repli ; D et D+ aussi dans la séquence de l'OS.** Les variantes du prochain W7 :
+
+- « D (séquence OS) » : D telle quelle, levée à 8 N lus puis serrée au port ;
+- « D+ » : au port, et dans la séquence de l'OS ;
+- « D+ (bis) » : au port, la répétition ;
+- « D lacet 4° » : au port.
+
+Critères fixés avant l'essai :
+- A, celui de l'utilisateur, inchangé : compté ≥ 0,26 N·m (2 × 0,13), le plus petit des deux sens ;
+- B, robustesse : seuil quasi statique ≥ 0,26 N·m ;
+- C, mécanisme : D+ : doigts ≥ 4,2 N par main ; lacet : ouverture ≤ 2,5° et doigts ≥ 4,8 N ;
+- D, matériel : couple des doigts ≤ 0,45 N·m, aucun refus des garde-fous ;
+- E, répétition : D+ et D+ (bis) à ±0,05 N·m.
+Si D passe telle quelle (A et B), on la garde. Sinon D+, si elle passe A à E, y compris dans la séquence de l'OS ;
+sinon le lacet, à confirmer. Le plancher n'est rouvert que si D au plancher passe A et B. Une prise qui passe ouvre
+l'étape suivante : la prise Dex3 dans l'OS et la scène T1 avec la Dex3 (l'OS ne commande pas encore les doigts dans
+l'app de tri), puis l'essai de 4 m.
+
+### 10.5 Les essais GPU
+
+```
+bash ~/AXIS-OS/deploy/machine_gpu/lancer_posture.sh --mains dex3 --prise
+```
+
+W7 (environ le double du 13/12) : A, A', C, D aux trois serrages, chacune mesurée même penchée et, penchée de 3 à 6°,
+redressée puis mesurée ; puis les quatre variantes. Le journal dit pour chaque niveau le compté, le mesuré et le seuil
+quasi statique ; le relevé, le frottement de chaque partie et l'ouverture des mains. Vérifier au journal
+`enableGPUDynamics False` (PhysX sur CPU : le code des ancres lu est celui-là).
+
+### 10.6 Risques
+
+- **PhysX optimiste** : sur un patch à deux ancres, il prête μ·N·d/2 quelle que soit la vraie répartition (×1,5 à 1,85
+  sur un contact étalé) ; une paume ponctuelle sur le vrai robot reprendrait jusqu'à 0,1 N·m. D+ garde ~0,4 N·m sans
+  ce prêt ; le seuil quasi statique, plus bas que le chiffre au 1°, est le plus proche du vrai robot.
+- **La marche** : verticale jamais mesurée (~ −0,05 N·m par m/s²) ; un pas retire de la marge au port réel.
+- **Le vrai Dex3-1** : kp et pads des bouts inconnus ; l'index de D+ à 90 % du couple du vrai moteur dans le même
+  sens ; les capteurs de pression des bouts diraient s'ils appuient.
+- **Le μ effectif (0,60)** n'est calé que sur un tirage.

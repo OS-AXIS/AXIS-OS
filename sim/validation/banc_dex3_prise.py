@@ -63,6 +63,11 @@ POSE_MAX_DEG = 3.0
 # 4,1 à 4,94 cm le long de la paume ; la face avant du carton à 4,6 cm (A, D),
 # une bande verticale de ~3 cm porte (docs/validation_dex3.md §10.2).
 BANDE_PAUME_FIN_M = 0.0494
+# Le niveau qui suit la séquence de l'OS (débat du 15/12) : il serre d'abord à
+# force_serrage_n, lève à ce serrage (le carton tourne pendant le levage et
+# s'arrête avec lui), puis serre au port, levé ; le banc, lui, levait au
+# serrage final (niveaux_sequence_os).
+NIVEAU_PORT_OS = "port, levé au serrage de prise"
 # Outil de couple, contrôlé avant toute mesure : le carton posé sur son plateau,
 # un couple croissant autour du même axe doit le faire basculer sur son arête à
 # m g p / 2 (0,49 N·m), à OUTIL_TOLERANCE près ; sinon, aucune mesure n'est dite.
@@ -235,11 +240,17 @@ class EssaiCouple:
     `au_repere` : la rotation quand le couple passe `couple_repere` (le
     critère, 2 poussées de pas) ; `residus` : ce qu'il en reste une fois le
     couple revenu à 0 (une prise souple tourne puis revient ; une prise qui
-    glisse garde sa rotation). Le glissement reste jugé à `seuil_deg`."""
+    glisse garde sa rotation). Le glissement reste jugé à `seuil_deg`.
+    `seuils` : le couple sous lequel la rotation s'arrête (moins de
+    `arret_deg_s`) pendant que le couple redescend, le seuil quasi statique
+    (débat du 15/12 : la rampe fait monter le chiffre au glissement par
+    fluage, D au plancher tournait dès ~0,15 N·m pour 0,266 au 1°) ;
+    couple_max si le sens a tenu, 0 s'il tournait encore couple revenu à 0."""
 
     def __init__(self, rampe_nm_s: float = RAMPE_NM_S, couple_max: float = COUPLE_MAX_NM,
                  seuil_deg: float = GLISSEMENT_DEG, retour_s: float = RETOUR_S,
-                 repos_s: float = REPOS_S, couple_repere: float = CRITERE * POUSSEE_PAS_NM):
+                 repos_s: float = REPOS_S, couple_repere: float = CRITERE * POUSSEE_PAS_NM,
+                 arret_deg_s: float = 0.05):
         self.rampe, self.couple_max = rampe_nm_s, couple_max
         self.seuil = math.radians(seuil_deg)
         self.retour_s, self.repos_s = retour_s, repos_s
@@ -251,6 +262,9 @@ class EssaiCouple:
         self.rotations: Dict[int, float] = {}
         self.au_repere: Dict[int, float] = {}
         self.residus: Dict[int, float] = {}
+        self.arret = math.radians(arret_deg_s)
+        self.seuils: Dict[int, float] = {}
+        self._recents: List[Tuple[float, float]] = []
 
     @property
     def fini(self) -> bool:
@@ -259,6 +273,7 @@ class EssaiCouple:
     def pas(self, t: float, rotation_rel: float) -> float:
         dt = 0.0 if self._t is None else max(0.0, t - self._t)
         self._t = t
+        self._recents = [(tt, r) for tt, r in self._recents if t - tt <= 0.1] + [(t, rotation_rel)]
         if self._t_phase is None:
             self._t_phase = t
         if self.phase == "repos":
@@ -279,8 +294,13 @@ class EssaiCouple:
             return self.sens * self.couple
         if self.phase == "retour":
             part = min(1.0, (t - self._t_phase) / max(1e-9, self.retour_s))
+            (t0, r0), (t1, r1) = self._recents[0], self._recents[-1]
+            if (self.sens not in self.seuils and t1 - t0 >= 0.05
+                    and abs(r1 - r0) / (t1 - t0) < self.arret):
+                self.seuils[self.sens] = self.couple
             self.couple = self._depart_retour * (1.0 - part)
             if part >= 1.0:
+                self.seuils.setdefault(self.sens, 0.0)
                 self.residus[self.sens] = rotation_rel - self._ref
                 if self.sens == 1:
                     self.sens, self.phase, self._t_phase = -1, "repos", t
@@ -357,8 +377,21 @@ class Variante:
     texte: str = ""
 
 
-# Débat du 15/12 (docs/validation_dex3.md §10) : rempli à la décision.
-VARIANTES: Dict[str, Variante] = {}
+# Débat du 15/12 (docs/validation_dex3.md §10.4) : trois avocats, un
+# contradicteur. D+ en tête (doigts préchargés : à (-0,36 ; -0,41), ~6,6 N par
+# main aux bouts au port, 0,52 N·m prévus), répétée ; la main refermée de 4° en
+# lacet en repli ; D elle-même suivant la séquence de l'OS, et D+ aussi.
+DOIGTS_D_PLUS = (-0.36, -0.41, -0.36, -0.41)
+VARIANTES: Dict[str, Variante] = {
+    "D (séquence OS)": Variante("D", niveaux=(NIVEAU_PORT_OS,),
+                                texte="D telle quelle, levée au serrage de prise puis serrée au port"),
+    "D+": Variante("D", doigts_serres=DOIGTS_D_PLUS, niveaux=("port", NIVEAU_PORT_OS),
+                   texte="index et majeur préchargés à (-0,36 ; -0,41) dès le serrage"),
+    "D+ (bis)": Variante("D", doigts_serres=DOIGTS_D_PLUS, niveaux=("port",),
+                         texte="D+ répétée (critère E : à ±0,05 N·m de D+)"),
+    "D lacet 4°": Variante("D", lacet_rad=math.radians(4.0), niveaux=("port",),
+                           texte="les mains refermées de 4° en lacet autour de la bande de paume"),
+}
 
 
 def angle_redressement(leve_m: float, tourne_rad: float, vitesse_rad_s: float,
@@ -385,6 +418,20 @@ def retenu(glissements: Mapping[int, Optional[float]],
     if 1 not in glissements or -1 not in glissements:
         return None
     return min(couple_max if v is None else v for v in (glissements[1], glissements[-1]))
+
+
+def retenu_statique(seuils: Mapping[int, float]) -> Optional[float]:
+    """Le seuil quasi statique retenu (EssaiCouple.seuils) : le plus petit des
+    deux sens (comme retenu) ; None sans les deux."""
+    if 1 not in seuils or -1 not in seuils:
+        return None
+    return min(seuils[1], seuils[-1])
+
+
+def niveaux_sequence_os(r: ReglagesPrise) -> List[Tuple[str, str, float, float]]:
+    """(nom, grandeur, newtons par main au port, newtons au levage) : levé à
+    force_serrage_n lus, puis serré à serrage_bascule_max_n lus."""
+    return [(NIVEAU_PORT_OS, "lu", r.serrage_bascule_max_n, r.force_serrage_n)]
 
 
 def controle_outil(couple_bascule: Optional[float], masse_kg: float = MASSE_KG,

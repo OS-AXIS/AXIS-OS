@@ -7,13 +7,19 @@ Les variantes de la prise Dex3-1 mesurées au banc W7 seulement (débat du
      bouts des doigts vers le flanc, les deux mains en miroir ; refusé pour une
      prise sans bande au bord avant ;
   2. les poses refermées atteintes au poste du banc, au serrage, levées ;
-  3. les variantes déclarées : leur prise de base existe, leurs niveaux sont
-     ceux du banc, leurs doigts serrés dans les limites de l'URDF (à MARGE
-     près) ;
-  4. W7 : les variantes mesurées après les prises de dex3.PRISES, chacune à
+  3. les variantes décidées (D+ en tête, répétée ; D refermée de 4° en repli ;
+     D et D+ suivant la séquence de l'OS) : leur prise de base existe, leurs
+     niveaux sont ceux du banc, leurs doigts serrés dans les limites de
+     l'URDF (à MARGE près), le couple de l'index arrêté par le flanc sous
+     0,45 N·m (le vrai Dex3-1 : 0,49 dans le même sens) ;
+  4. le seuil quasi statique de l'essai de couple (EssaiCouple.seuils) :
+     sur un fluage simulé, sous le chiffre au glissement de 1° ; une prise
+     rigide, le plafond ; le niveau de la séquence de l'OS ;
+  5. W7 : les variantes mesurées après les prises de dex3.PRISES, chacune à
      ses niveaux ; le lacet et les doigts serrés seulement dès le serrage
      (après la référence des couples, mains libres), défaits à l'ouverture ;
-     l'ouverture mesurée de chaque main au relevé.
+     levé au serrage de prise puis serré au port ; l'ouverture mesurée de
+     chaque main et le seuil quasi statique dits.
 """
 import math
 import sys
@@ -102,8 +108,9 @@ for deg in (3.0, 5.0):
 check("D refermée de 3 et 5°, au serrage, levée : atteinte, à 0,2 rad au moins des butées, la direction "
       "des doigts à 1° près", ok_ik, "; ".join(details))
 
-section("3. Les variantes déclarées")
-niveaux = {n for n, _, _ in B.niveaux_serrage(ReglagesPrise())}
+section("3. Les variantes décidées")
+niveaux = ({n for n, _, _ in B.niveaux_serrage(ReglagesPrise())}
+           | {n for n, *_ in B.niveaux_sequence_os(ReglagesPrise())})
 ok_v, txt = True, []
 for nom, v in B.VARIANTES.items():
     ok_v &= (v.base in dex3.PRISES and set(v.niveaux) <= niveaux and nom not in dex3.PRISES
@@ -120,8 +127,46 @@ for nom, v in B.VARIANTES.items():
 check(f"{len(B.VARIANTES)} variante(s), hors de dex3.PRISES, sur une prise qui existe, aux niveaux du "
       f"banc, doigts dans les limites : " + ("; ".join(txt) or "aucune"),
       ok_v and list(dex3.PRISES) == ["A", "A'", "C", "D"])
+ARRET_D = (-0.065, -0.26)       # où le flanc arrête l'index et le majeur de D (test_prise_dex3_d)
+tau = [dex3.KP * (a - c) for a, c in zip(ARRET_D, B.DOIGTS_D_PLUS[:2])]
+check(f"Les variantes décidées : {', '.join(B.VARIANTES)} ; D+ et sa répétition aux mêmes doigts "
+      f"{B.DOIGTS_D_PLUS} ; l'index de D+ arrêté par le flanc à {tau[0]:.2f} N·m, la phalange 1 à "
+      f"{tau[1]:.2f} N·m (au plus 0,45 : critère D ; vrai Dex3-1 0,49 dans le même sens ; URDF 1,4)",
+      list(B.VARIANTES) == ["D (séquence OS)", "D+", "D+ (bis)", "D lacet 4°"]
+      and B.VARIANTES["D+"].doigts_serres == B.VARIANTES["D+ (bis)"].doigts_serres == B.DOIGTS_D_PLUS
+      and B.NIVEAU_PORT_OS in B.VARIANTES["D+"].niveaux and "port" in B.VARIANTES["D+"].niveaux
+      and abs(B.VARIANTES["D lacet 4°"].lacet_rad - math.radians(4.0)) < 1e-12
+      and B.VARIANTES["D (séquence OS)"].doigts_serres is None
+      and max(abs(x) for x in tau) <= 0.45)
 
-section("4. W7")
+section("4. Le seuil quasi statique de l'essai de couple ; la séquence de l'OS")
+
+
+def essai(fluage_nm, k_deg_s_par_nm=10.0):
+    """Le carton tourne de k·(|couple| − fluage) degrés par seconde au-delà
+    du fluage, rien en deçà (inf : rigide)."""
+    e, t, rot = B.EssaiCouple(), 0.0, 0.0
+    while not e.fini and t < 120.0:
+        c = e.pas(t, rot)
+        t += 0.02
+        rot += math.copysign(1.0, c) * math.radians(k_deg_s_par_nm) * max(0.0, abs(c) - fluage_nm) * 0.02
+    return e
+
+
+e = essai(0.16)
+r1, r0 = B.retenu(e.glissements), B.retenu_statique(e.seuils)
+check(f"Fluage au-delà de 0,16 N·m : {r1:.3f} N·m au glissement de 1° (la rampe le gonfle), seuil quasi "
+      f"statique {r0:.3f} N·m (couple redescendant ; un peu sous le vrai seuil : prudent)",
+      r1 > 0.25 and 0.12 <= r0 <= 0.165 and r0 < r1)
+e = essai(math.inf)
+check("Prise rigide : tenu jusqu'au plafond dans les deux sens, seuil = le plafond",
+      e.glissements == {1: None, -1: None} and B.retenu_statique(e.seuils) == B.COUPLE_MAX_NM)
+r = ReglagesPrise()
+check(f"La séquence de l'OS : levé à {r.force_serrage_n:g} N lus (force_serrage_n), puis serré à "
+      f"{r.serrage_bascule_max_n:g} N lus (serrage_bascule_max_n)",
+      B.niveaux_sequence_os(r) == [(B.NIVEAU_PORT_OS, "lu", r.serrage_bascule_max_n, r.force_serrage_n)])
+
+section("5. W7")
 W7 = (RACINE / "sim" / "validation" / "test_isaac_w7_dex3_prise.py").read_text(encoding="utf-8")
 i_ref = W7.index('etat["phase"] = "référence des couples"')
 i_lacet = W7.index('etat["lacet"] = variante.lacet_rad')
@@ -134,8 +179,19 @@ check("Le lacet et les doigts serrés de la variante dès le serrage, après la 
       and "lacet_rad=etat[\"lacet\"]" in W7)
 check("Les variantes mesurées après dex3.PRISES, chacune à ses niveaux ; la même fonction pour toutes",
       W7.index("for nom_prise, prise in dex3.PRISES.items():") < W7.index("for nom_var, var in B.VARIANTES.items():")
-      and "mesurer_prise(nom_var, dex3.PRISES[var.base]," in W7
-      and "if n[0] in var.niveaux], var)" in W7)
+      and "mesurer_prise(nom_var, dex3.PRISES[var.base], [disponibles[n] for n in var.niveaux], var)"
+      in W7 and "mesurer_prise(nom_prise, prise, [(*n, None) for n in B.niveaux_serrage(r_os)])" in W7)
+i_lev = W7.index('etat["phase"] = "levage"')
+i_port = W7.index('etat["phase"] = "serrage au port"')
+i_tenue = W7.index('etat["phase"] = "tenue"')
+check("La séquence de l'OS : serré et levé au serrage de prise, puis serré au port, levé, tenu à la "
+      "cible, la rotation comptée depuis le début du levage ; puis la tenue et l'essai comme avant",
+      i_lev < i_port < i_tenue and 'cible["n"] = valeur' in W7
+      and 'cible = {"n": valeur if valeur_levage is None else valeur_levage}' in W7
+      and "disponibles.update({n[0]: n for n in B.niveaux_sequence_os(r_os)})" in W7)
+check("Le seuil quasi statique dit à côté du chiffre au 1° (texte et bilan)",
+      'sortie["seuil"] = B.retenu_statique(essai.seuils)' in W7
+      and "seuil quasi statique" in W7)
 check("L'ouverture mesurée de chaque main et le lacet commandé au relevé",
       all(k in B.COLONNES for k in ("lacet_commande_deg", "ouverture_main_g_deg",
                                      "ouverture_main_d_deg"))
