@@ -3803,3 +3803,142 @@ en dépendent, à revoir avec ton accord) ; **activé par les bancs T1 et de
 posture**. Le robot simulé (`contacts_t1`, 5,6 mm, le contact de biais des
 essais) reste tel quel : il sous-estime désormais la prise des mains à plat, du
 côté prudent, jusqu'à son recalage sur le prochain T1.
+
+## 31. Essai T1 du 13 décembre 2026, 21 h 34 (mains caoutchouc à plat) : où le carton tourne, ce que W8 mesurait, et le redressement qui vérifie sa course
+
+Journal `t1_20261213_2134`, CSV `t1_prise`, angles mesurés repassés dans la
+cinématique de l'OS (taille comprise). Port parti à 96,5 s, marge 3,49 jugée
+base arrêtée. Deux redressements réussis (+4,9° puis +2,1°, les mains à +7,0°
+de leur pose du début du port). Le 3e est manqué à 119 s : « un bras n'allait
+pas plus loin ». Le coude gauche, commandé vers −58,8°, touche sa borne utile
+(−60° + 0,02 rad). Viennent ensuite cinq alertes à 6° non confirmées à l'arrêt
+(−4,7 à −5,1°), puis une sixième confirmée à −7,1° à 139,5 s. Le port est
+interrompu vers 5,3 m : 0 trié, rien au sol, sécurité respectée.
+
+### 31.1 Où le carton tourne (mesuré)
+
+| | carton | mains (G/D) | carton − paumes |
+|---|---|---|---|
+| levage (89,5 → 93,6 s) | −2,83° | −2,76 / −2,83° | −0,04° |
+| RAMENER (93,6 → 96,2 s) | −1,44° | −1,50 / −1,45° | +0,05° |
+| port, en marchant (101 → 126 s) | | | 0 → −6,1° |
+| port, base arrêtée | | | ne bouge plus |
+
+- **Il ne glisse pas au levage ni au RAMENER : il tourne avec les mains.**
+  - Au levage, l'IK ne tient que la position. Environ −6° sont commandés, en
+    partie compensés par l'affaissement des bras et la taille.
+  - Au RAMENER, la pose commandée reste la même, mais l'affaissement des bras
+    sous la charge change avec la posture : −1,5°, à 0,1° près du modèle PD.
+- **Le « −5,1° entre les paumes » du premier redressement est donc la rotation
+  des mains depuis le levage.** La caméra est référencée au levage, les mains au
+  début du port. Les deux premiers redressements ont tourné mains et carton
+  ensemble : le carton redevenait droit, au prix de ~7° de course du coude
+  gauche.
+- **Le vrai glissement ne vient que de la marche** : à 0,10-0,13 m/s, −0,23 à
+  −0,38°/s, jusqu'à −6,5°. Il est nul à l'arrêt et à 0,03 m/s ou moins. Le
+  bassin y est secoué de ±3 à 5 m/s² (|a| médian 2,75 m/s²), soit, sur ~8 cm
+  de ligne des mains au-dessus du centre de gravité, m·a·h ≈ 0,11-0,15 N·m.
+- **L'OS l'avait prévu.** Au levage, il note « il ne le retient qu'en marchant
+  à 0,06 m/s au plus » (`vitesse_qui_tient`, 7,4 N lus). La base, plafonnée à
+  0,15 m/s (§26, décision du 8/12), a marché à 0,10-0,13 m/s.
+- Le serrage vrai monte de 7,0 à 10,7 N par main au RAMENER (+53 %), sans
+  glissement. Il déplace le contact gauche vers l'arête du dessus (barycentre
+  à 0,7 cm d'elle).
+
+### 31.2 Pourquoi W8 ne reproduisait pas le T1
+
+- **PhysX** (frottement « patch », sources 5.6, lues par deux analyses
+  indépendantes) :
+  - un patch réunit les points du collecteur, y compris ceux qui ne touchent
+    pas (spéculatifs, à moins de 4 cm) ;
+  - ses deux ancres sont la paire la plus éloignée, et chacune retient
+    0,5·μ·ΣN ;
+  - le couple vaut donc ≈ μ·N·d, quelle que soit la vraie répartition des
+    forces.
+  Les 3 points sur 7,3 cm de W8 donnent l'échelle 0,20 / 0,39 / 0,58 N·m, et
+  ses mesures (0,217 à 0,504) y tombent à ±11 %. Estimé : les ancres n'ont pas
+  été observées ; le T1 instrumenté (§31.3) les relèvera.
+- **Physiquement**, la main caoutchouc touche par une seule bosse, le bout des
+  doigts repliés, dans toutes ses orientations. Elle retient 0,02-0,05 N·m à
+  10 N (Coulomb, contact souple), **7 à 20 fois moins que W8**.
+  - Le classement des orientations de W8 n'a pas de sens physique.
+  - « Comme au T1 » (0,500) reprenait la posture d'avant les mains à plat.
+- **Au T1, la réserve que PhysX prête n'est là que par moments**, pour quatre
+  raisons :
+  - le contact est près de l'arête, ce qui rogne le collecteur ;
+  - les bras cèdent : le point chargé saute de plus de 3 mm 1,5 fois par
+    seconde, le patch est « cassé » et ses ancres refaites ;
+  - le poids porte sur le contact ;
+  - la marche secoue le carton.
+- **Le frottement du T1 est plus favorable que celui de W7 et W8.** La scène
+  combine en moyenne le caoutchouc (1,2/1,0) et le carton ordinaire (1,0/0,8),
+  soit 1,1/0,9 ; W7 et W8 combinent en « min » à 0,8. Le carton glisse quand
+  même. **Écart à la règle « μ 0,8 / rien de plus favorable »**, présent depuis
+  la scène T1 du 20/11 ; non changé ici (c'est la physique de la scène T1), à
+  décider.
+
+**Ce qui ne tient plus** :
+- au §30, « posées à plat, elles retiennent près de 7 fois plus » (le chiffre
+  de W8) ;
+- et donc ma révision du §27.2.
+La prise est physiquement ponctuelle. Tenu en pendule, le carton suit les
+accélérations : à l'équilibre, il penche de atan(a/g), soit 6° dès ~1 m/s². Il
+faut un appui de plus, ou des accélérations aux mains sous ~0,5 m/s², pour le
+retenir vraiment. Le §27.2 (« aucun réglage ne rend fiable le port sur 4 m avec
+deux paumes caoutchouc qui serrent par les côtés ») redevient la lecture la plus
+juste.
+
+### 31.3 Ce qui change
+
+- **Banc T1** : le contact réel de chaque main est relevé pendant le port
+  (`banc_prise.CapteursContactIsaac.geometrie`, `geometrie_contact`).
+  - Pour chaque main : les points, ceux qui portent, leur étendue, les forces
+    normale et tangentielle, les ancres du frottement et leur écart (rapport
+    complet de PhysX s'il existe, sinon dit une fois) et les formes qui
+    touchent.
+  - 11 colonnes `contact_*` dans `t1_prise.csv`.
+  - « juge (vérité simulation), contact (…) » au journal : à l'entrée en
+    serrage, levage, ramené et port, puis toutes les 5 s.
+  - La force et le point du juge sont inchangés (`test_contact_t1`).
+- **OS : le redressement vérifie sa course avant de commencer**
+  (`ManipulationService._course_redressement`). Le geste est rejoué sans rien
+  commander, par pas de 0,5°.
+  - Tout passe : le geste d'avant, « course des bras vérifiée ».
+  - La course suffit pour remettre le carton à `redressee_deg` près : le geste
+    va jusque-là, et l'OS dit quel bras et quelle articulation le limitent.
+  - Sinon, le geste ne commence pas : « pas de redressement, … les bras n'ont
+    pas la course, il en faudrait +X°, ils vont jusqu'à +Y° (bras gauche,
+    left_elbow_joint à 0,0Z rad de sa butée) ». Plus de redressement pendant ce
+    port ; le port reprend, l'alerte de 6° veille.
+
+  Le prix : avant, le geste partait et s'arrêtait en butée, laissant le carton
+  un peu moins penché. Désormais, il ne part pas, et les bras ne finissent
+  jamais en butée sous charge, sans réserve pour un resserrage.
+  `test_redressement_course` ; huit tests de redressement et de rejeu existants
+  inchangés et verts.
+
+### 31.4 Ce qui ne change pas, et les propositions (à décider)
+
+Inchangés : JointSafetyGuard (les deux), GardienProximite, VLAService, les
+plafonds de couple, le facteur 2 et μ 0,8 du serrage, la marge jugée base
+arrêtée, la détection de rotation (6° revérifiés à l'arrêt, 10° des mains),
+« pas de prise à l'aveugle », le refus de calibration, le poids qui chute, la
+scène T1.
+
+1. **Le port à la vitesse que l'OS calcule** (`vitesse_qui_tient`) au lieu de
+   0,15 m/s fixes. C'est votre décision du 8/12 : je ne la change pas sans
+   accord. Ici, 0,06 m/s, soit ~90 s pour 5,3 m au lieu de ~45 s.
+   - Sous la bande morte de la marche (0,05 m/s), le port ne pourrait pas
+     partir : il faudrait alors le refuser proprement.
+   - Le modèle est calé sur les essais du 5/12 et du 8/12, de biais. Sur ce
+     contact, il a vu juste : glissement au-dessus, rien à ≤ 0,03 m/s.
+2. **Le frottement du T1 aligné sur la règle** (« min », 0,8). C'est la
+   physique de la scène : à votre décision.
+3. **La racine, pour les paumes caoutchouc : un appui de plus.**
+   - Le carton serré contre le torse, ou deux zones de contact par main : un
+     roulis de +3° en met deux à 2,5 cm l'une de l'autre, 0,14-0,20 N·m
+     physiques, à vérifier en place.
+   - C'est un changement de prise : proposition chiffrée avant tout code.
+4. **Tenir l'orientation des mains au levage et au RAMENER** (compenser
+   l'affaissement, q + τ/kp) : le carton resterait droit sans redressement.
+   Cela touche toutes les prises : proposé, pas fait.
