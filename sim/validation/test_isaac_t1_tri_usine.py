@@ -269,7 +269,9 @@ def main():
     cartons = []                               # dicts : prim, couleur, lieu
     # Campagne : chaque carton tiré, sa taille, sa masse et son frottement ;
     # PhysX combine les frottements des deux corps en contact (moyenne par
-    # défaut) : en « min », c'est celui du carton (mains : 1,2).
+    # défaut) : en « min », le plus petit, celui du carton ou celui des mains
+    # (banc_prise.FROTTEMENT_CAOUTCHOUC, 0,8, au plus petit aussi : jamais plus
+    # que la règle de l'OS ; jusqu'au 16/12/2026, mains à 1,2 : μ tiré jusqu'à 1,2).
     for k, ct in enumerate(tires):
         couleur = ("rouge", "bleu")[k % 2]
         chemin_mat = f"/World/Materiaux/carton_{k}"
