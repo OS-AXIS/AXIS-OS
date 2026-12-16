@@ -32,6 +32,9 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plancher_port  # noqa: E402
+plancher_port.retirer()  # le plancher du port n'est pas l'objet de ce test (test_port_tenable)
 
 from axis_os.testing import cartons as K  # noqa: E402
 

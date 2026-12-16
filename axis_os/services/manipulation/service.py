@@ -782,6 +782,9 @@ class ManipulationService(IService):
         # resserrage ; torse atteignable par le carton ramené.
         self.serrage_vise: Optional[float] = None
         self.serrage_requis: Optional[float] = None
+        # Vitesse de port (m/s) que le serrage obtenu tient (vitesse_max_marche) ;
+        # None : pas encore serré d'après le poids, vitesse_port_max_m_s.
+        self.vitesse_port: Optional[float] = None
         self._t_attente_serrage: Optional[float] = None
         self._t_serrage_bloque: Optional[float] = None
         # Serrage d'après le poids : le plus loin où chaque main est allée.
@@ -3047,12 +3050,27 @@ class ManipulationService(IService):
                 return
             if serre is True:
                 if self.serrage_requis is not None:
+                    bilan, v = self._bilan_basculement()
                     self._noter(
                         f"serrage d'après le poids : G {self.force_serrage['left']:.1f} N, D "
                         f"{self.force_serrage['right']:.1f} N par main pour "
                         f"{self.poids_carton:.1f} N de poids (requis "
-                        f"{self.serrage_requis:.1f}, visé {self.serrage_vise:.1f}) ; "
-                        f"{self._bilan_basculement()}")
+                        f"{self.serrage_requis:.1f}, visé {self.serrage_vise:.1f}) ; {bilan}")
+                    if v < r.vitesse_port_min_m_s:
+                        # Décision du 16 décembre 2026 : pas de port, reposé à
+                        # sa place (repose sûre), la prise échoue (TOO_HEAVY
+                        # pour une app). Vitesse arrondie par défaut : c'est
+                        # un plafond.
+                        self.stats["ports_non_tenables"] = \
+                            self.stats.get("ports_non_tenables", 0) + 1
+                        self._reposer(
+                            f"port non tenable à vitesse utile : le serrage obtenu "
+                            f"({min(self.force_serrage.values()):.1f} N par main) ne retient le "
+                            f"basculement de la marche qu'à {math.floor(v * 1000) / 1000:.3f} m/s "
+                            f"au plus (vitesse calculée, ligne des mains au pire), sous "
+                            f"{r.vitesse_port_min_m_s:g} m/s ; pas de port")
+                        return
+                    self.vitesse_port = min(r.vitesse_port_max_m_s, v)
                 self.stats["prises"] += 1
                 self._lever_exemption()
                 self._ramener()
@@ -3157,10 +3175,10 @@ class ManipulationService(IService):
         prof, haut = self.ligne_cg or (0.0, 0.0)
         return abs(prof) + self.r.erreur_cg_prof_m, abs(haut) + self.r.erreur_cg_haut_m
 
-    def _bilan_basculement(self) -> str:
-        """Pour le journal : le serrage qui retiendrait le basculement de la
-        marche, et, s'il n'est pas atteint, jusqu'à quelle vitesse de marche
-        le serrage obtenu le retient."""
+    def _bilan_basculement(self) -> Tuple[str, float]:
+        """Le serrage qui retiendrait le basculement de la marche et, s'il
+        n'est pas atteint, jusqu'à quelle vitesse de marche le serrage obtenu
+        le retient : (texte du journal, vitesse en m/s, math.inf si atteint)."""
         r, poids = self.r, max(0.0, self.poids_carton or 0.0)
         prof, haut = self._ligne_cg_au_pire()
         faut = serrage_basculement(r, poids, prof, haut)
@@ -3169,11 +3187,12 @@ class ManipulationService(IService):
                  f"des mains au pire à {100 * prof:.1f} cm du centre de gravité en profondeur, "
                  f"{100 * haut:.1f} en hauteur)")
         if obtenu >= faut:
-            return texte + " : atteint"
+            return texte + f" : atteint, port à {r.vitesse_port_max_m_s:g} m/s", math.inf
         v = vitesse_qui_tient(r, poids, prof, haut, obtenu)
         return texte + (f" : {obtenu:.1f} N obtenus dans les plafonds des bras (au plus "
                         f"{r.serrage_bascule_max_n:g} N, à {r.marge_plafonds_bascule_nm:g} N·m "
-                        f"d'eux), il ne le retient qu'en marchant à {v:.2f} m/s au plus")
+                        f"d'eux), il ne le retient qu'en marchant à {v:.2f} m/s au plus, port à "
+                        f"{min(r.vitesse_port_max_m_s, v):.2f} m/s"), v
 
     def _garder_borne(self, cote: str) -> None:
         """La borne du serrage (_delta_max, celle que la correction
@@ -5656,9 +5675,12 @@ class ManipulationService(IService):
 
     def vitesse_max_marche(self) -> Optional[float]:
         """Vitesse de la base (m/s) au plus tant qu'un objet est tenu entre les
-        mains (ReglagesPrise.vitesse_port_max_m_s) ; None sinon. À brancher sur
+        mains : celle que son serrage tient (vitesse_port, vitesse_qui_tient),
+        au plus ReglagesPrise.vitesse_port_max_m_s ; None sinon. À brancher sur
         la locomotion (LocomotionService.plafond_marche)."""
-        return self.r.vitesse_port_max_m_s if self.etat in self._TIENT else None
+        if self.etat not in self._TIENT:
+            return None
+        return self.r.vitesse_port_max_m_s if self.vitesse_port is None else self.vitesse_port
 
     @property
     def port_pret(self) -> bool:

@@ -1059,8 +1059,12 @@ class RobotContext:
         « Trop lourd » (pesé au-delà de masse_max_kg, ou serrage requis hors
         des plafonds des poignets) : TOO_HEAVY, pas OUT_OF_REACH, que l'app
         traiterait en se rapprochant. « Trop lourd ou trop glissant » (l'objet
-        n'a pas suivi le levage) reste FAILED : rien ne dit lequel."""
+        n'a pas suivi le levage) reste FAILED : rien ne dit lequel. « Port non
+        tenable à vitesse utile » (le serrage ne retient pas le basculement de
+        la marche à 0,05 m/s, reposé avant tout pas) : TOO_HEAVY aussi."""
         if "trop lourd" in raison and "trop glissant" not in raison:
+            return RefusalCode.TOO_HEAVY
+        if "port non tenable" in raison:
             return RefusalCode.TOO_HEAVY
         if raison.startswith(("prise refusée", "plateau trop haut", "dépose impossible",
                               "repose impossible")):

@@ -12,14 +12,18 @@ branche sur LocomotionService.plafond_marche (le banc GPU T1 le fait).
      arrête la base ;
   2. le rejeu de l'essai du 8 décembre 2026, 13 h 25, la navigation à la
      vitesse de l'essai (0,37 m/s) et le plafond branché : la base va à la
-     table de prise à pleine vitesse, porte le carton à 0,15 m/s au plus, un
-     seul redressement, jamais 6° en marchant ; posé sur le plateau du poste
-     A ; les mains vides, elle repart à pleine vitesse. Mêmes contacts, même
-     modèle et même verticale que test_rejeu_1325_complet.
+     table de prise à pleine vitesse. Depuis la décision du 16 décembre 2026
+     (§32.4, test_port_tenable), le port va à la vitesse que le serrage
+     tient, et pas de port sous 0,05 m/s ; ici 0,049 m/s : le carton est
+     reposé à sa place, la prise échoue (TOO_HEAVY pour une app), la base
+     ne roule jamais carton tenu ; les mains vides, elle part à pleine
+     vitesse. Avant : porté à 0,15 m/s, un redressement, posé au poste A
+     (modifié avec l'accord de l'utilisateur).
 """
 import contextlib
 import io
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -33,6 +37,8 @@ from axis_os.services.locomotion.service import (  # noqa: E402
     BaseState, ILocomotionAdapter, LocomotionService, Twist)
 from axis_os.services.manipulation.prise import ReglagesPrise  # noqa: E402
 from axis_os.services.manipulation.service import Etat  # noqa: E402
+from axis_os.store.sdk.app_base import RobotContext  # noqa: E402
+from axis_os.store.sdk.results import RefusalCode  # noqa: E402
 from axis_os.testing import SimulatedObject, SimulatedRobot  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -205,7 +211,10 @@ class Rejeu:
         return [x for x in self.journal_manip if x.startswith(debuts)]
 
 
-section("2. Le rejeu de l'essai du 8 décembre 2026, 13 h 25, à 0,15 m/s")
+section("2. Le rejeu de l'essai du 8 décembre 2026, 13 h 25 : sous la vitesse utile, pas de port")
+# Décision du 16 décembre 2026 (§32.4, test_port_tenable) : la base jamais plus vite que la
+# vitesse que le serrage tient ; sous 0,05 m/s, pas de port. À 13 h 25 (0,5 kg, 7,5 N obtenus
+# dans les plafonds des bras), elle vaut 0,049 m/s : le carton est reposé, la prise échoue.
 a = Rejeu()
 f, m = a.f, a.m
 a.pas(20)
@@ -214,38 +223,29 @@ f.accoster(colis)
 a.jusqua(lambda: f.navigation() in ("ARRIVE", "ECHEC"), 240.0)
 vers_la_table = a.vitesse["mains vides"]
 f.prendre(f._observe)
-a.jusqua(lambda: m.etat is Etat.ECHEC or (m.etat is Etat.TENU and m.port_pret), 60.0)
-pris = m.etat is Etat.TENU and m.port_pret
-t_port = a.t[0]
-f.aller_au_poste("A")
-a.jusqua(lambda: f.navigation() in ("ARRIVE", "ECHEC") or f.manipulation() == "ECHEC", 300.0)
-fin = "ECHEC" if f.manipulation() == "ECHEC" else f.navigation()
-duree_port = a.t[0] - t_port
+a.jusqua(lambda: m.etat in (Etat.ECHEC, Etat.LIBRE) or (m.etat is Etat.TENU and m.port_pret), 60.0)
 check(f"Vers la table de prise, mains vides : jusqu'à {vers_la_table:.2f} m/s (la navigation à "
-      f"{VITESSE_ESSAI:g}, rien ne la plafonne)", pris and vers_la_table > 0.25,
+      f"{VITESSE_ESSAI:g}, rien ne la plafonne)", vers_la_table > 0.25)
+lu = re.search(r"qu'à (\d+\.\d{3}) m/s au plus", m.raison or "")
+check(f"Pas de port : la prise échoue « port non tenable à vitesse utile », la vitesse calculée "
+      f"sous {R.vitesse_port_min_m_s:g} m/s (« {(m.raison or '')[:140]}… ») ; TOO_HEAVY pour une app",
+      m.etat is Etat.ECHEC and "port non tenable à vitesse utile" in (m.raison or "")
+      and lu is not None and float(lu.group(1)) < R.vitesse_port_min_m_s
+      and RobotContext._code_refus_manipulation(m.raison) is RefusalCode.TOO_HEAVY,
       f"{m.etat} {m.raison}")
-faits = a.lignes("port : carton redressé")
-check(f"Le port, carton tenu : {a.vitesse['carton tenu']:.3f} m/s au plus (plafond "
-      f"{R.vitesse_port_max_m_s:g}), {duree_port:.0f} s jusqu'au poste A ; {len(faits)} "
-      f"redressement, {a.en_marchant:.1f}° au plus en marchant, ni alerte ni port interrompu",
-      fin == "ARRIVE" and a.vitesse["carton tenu"] <= R.vitesse_port_max_m_s + 1e-9
-      and len(faits) == 1 and a.en_marchant < R.rotation_vue_max_deg
-      and not a.lignes("port : carton tourné de", "transport interrompu"),
-      f"{fin} {m.raison} {a.journal[-3:]}")
-ok, _ = f.poser()
-a.jusqua(lambda: m.etat in (Etat.LIBRE, Etat.ECHEC), 40.0)
-A = sd.TABLES_DEPOSE["A"]
 x, y, z = a.vise.position
-check(f"Posé sur le plateau du poste A ({x:.2f}, {y:.2f}, {z:.2f}), mains ouvertes, jamais tombé : "
-      f"1 trié", ok and m.etat is Etat.LIBRE and a.r.held is None and A.xmin < x < A.xmax
-      and A.ymin < y < A.ymax and abs(z - ZC) < 0.02 and not a.r.chutes,
-      f"{m.etat} {m.raison} {a.vise.position} {a.r.chutes}")
+check(f"Reposé à sa place sur la table de prise ({x:.2f}, {y:.2f}, {z:.2f}), mains ouvertes, jamais "
+      f"tombé ; la base n'a jamais roulé carton tenu ({a.vitesse['carton tenu']:.3f} m/s)",
+      a.r.held is None and not a.r.chutes and abs(x - 3.60) < 0.03 and abs(y - sd.Y_CARTON) < 0.03
+      and abs(z - ZC) < 0.02 and a.vitesse["carton tenu"] < 0.01,
+      f"{a.vise.position} {a.r.chutes} {a.vitesse}")
 a.vitesse["mains vides"] = 0.0
-f.aller_au_poste("prise")
-a.jusqua(lambda: f.navigation() in ("ARRIVE", "ECHEC"), 60.0)
-check(f"Les mains vides, la base repart à pleine vitesse : {a.vitesse['mains vides']:.2f} m/s ; "
-      f"plafonnée {a.r.locomotion.stats['plafonnees_marche']} fois pendant le port seulement",
-      a.vitesse["mains vides"] > 0.25 and a.r.locomotion.stats["plafonnees_marche"] > 0)
+f.aller_au_poste("A")
+a.jusqua(lambda: f.navigation() in ("ARRIVE", "ECHEC"), 120.0)
+check(f"Les mains vides, la base part à pleine vitesse : {a.vitesse['mains vides']:.2f} m/s ; "
+      f"jamais plafonnée ({a.r.locomotion.stats['plafonnees_marche']} fois)",
+      f.navigation() == "ARRIVE" and a.vitesse["mains vides"] > 0.25
+      and a.r.locomotion.stats["plafonnees_marche"] == 0)
 check("Aucune consigne refusée par le garde-fou, aucune erreur de service", not a.r.errors,
       str(a.r.errors[:3]))
 

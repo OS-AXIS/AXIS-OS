@@ -12,7 +12,10 @@ from axis_os.testing import AppTestHarness, SimulatedObject  # noqa: E402
 
 
 def test_fetch():
-    box = SimulatedObject("red box", (1.2, 0.4, 0.90))
+    # 0,5 kg : l'OS ne porte qu'à la vitesse que le serrage tient, et pas sous
+    # 0,05 m/s (16/12/2026). Le carton de 1 kg tenu par les mains caoutchouc
+    # n'y tient qu'à 0,049 m/s (TOO_HEAVY) ; celui de 0,5 kg, à 0,13 m/s.
+    box = SimulatedObject("red box", (1.2, 0.4, 0.90), masse_kg=0.5)
     with AppTestHarness(FetchApp(), objects=[box]) as h:
         result = h.run({"object": "red", "drop": [0.0, -0.5]})
         assert result is not None and result.success, result and result.error_message
