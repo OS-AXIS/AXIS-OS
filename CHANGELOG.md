@@ -25,9 +25,18 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 - Critère B bloquant pour l'essai de 4 m : seuil quasi statique ≥ 0,26 N·m.
   W7 l'applique après le choix sur le compté (`banc_dex3_prise.critere_b`,
   `test/test_critere_b.py`).
-- Pas encore branché : le port à la vitesse calculée par l'OS, avec un refus
-  sous 0,05 m/s. Rejoué, il fait refuser le carton T1 aux mains caoutchouc
-  dans 39 tests existants (§32.4) : c'est à décider.
+- Le port à la vitesse que le serrage tient, et pas de port en dessous de la
+  vitesse utile (décision du 16/12, §32.4) :
+  - la base n'est jamais plus rapide que `vitesse_qui_tient`, au plus 0,15 m/s
+    (`ManipulationService.vitesse_port`, `vitesse_max_marche`) ;
+  - sous `ReglagesPrise.vitesse_port_min_m_s` (0,05 m/s), la prise échoue
+    « port non tenable à vitesse utile », avec la vitesse calculée, et le carton
+    est reposé à sa place ;
+  - API du SDK : `pick()` rend `TOO_HEAVY` pour cette nouvelle cause ;
+  - nouveau test : `test/test_port_tenable.py`.
+- Conséquence : dans le robot simulé, le carton T1 de 1 kg tenu par les mains
+  caoutchouc est refusé (0,039 m/s calculés). 39 tests existants qui le
+  prenaient attendent encore d'être adaptés.
 - `ReglagesPrise.mains_a_plat` reste désactivé par défaut.
 
 ### Essais GPU du 13/12 : W7 mesure toujours, le contact du T1 relevé, le redressement vérifie sa course

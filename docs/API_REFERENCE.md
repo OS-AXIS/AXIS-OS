@@ -108,7 +108,7 @@ app sees the same exception in its process as in a direct test.
 | `BUSY` | the resource is in use (arms holding an object, a stream already open…) |
 | `BLOCKED` | no path |
 | `OUT_OF_REACH` | out of the arms' reach |
-| `TOO_HEAVY` | the object is too heavy for the robot: weighed above its maximum load, or the squeeze its weight needs is beyond the wrists' torque ceilings. It was put back down gently where it was; moving closer will not help (since 1.3.0) |
+| `TOO_HEAVY` | the object is too heavy for the robot: weighed above its maximum load, or the squeeze its weight needs is beyond the wrists' torque ceilings, or the squeeze obtained cannot hold it against the sway of walking at a useful speed (0.05 m/s; « port non tenable à vitesse utile », with the computed speed). It was put back down gently where it was; moving closer will not help (since 1.3.0) |
 | `FAILED` | the action was tried and failed |
 | `HUMAN_DECLINED` | the human said no |
 | `HUMAN_UNAVAILABLE` | no human to answer |

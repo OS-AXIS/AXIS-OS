@@ -4007,24 +4007,36 @@ Une prise n'est retenue pour l'essai de 4 m que si son seuil quasi statique
 atteint aussi 0,26 N·m (docs/validation_dex3.md §10.4). W7 imprime le verdict
 sur A et B (`banc_dex3_prise.critere_b`).
 
-### 32.4 Le port à la vitesse calculée : mesuré, pas encore branché
+### 32.4 Le port à la vitesse calculée, et pas de port en dessous de la vitesse utile
 
-La règle a été écrite et rejouée sur toute la suite, puis gardée hors de la
-PR :
-- la vitesse de port vaut min(0,15, `vitesse_qui_tient`), calculée au serrage
-  d'après le poids ;
-- sous 0,05 m/s, le port est refusé : « port jugé non tenable à vitesse
-  utile », carton reposé.
+**Décision de l'utilisateur (16 décembre 2026) : le refus.**
 
-**Résultat : 39 des 211 tests existants changent de sens.**
-- Dans le robot simulé, le carton T1 tenu par les mains caoutchouc ne tient
-  qu'à 0,03-0,05 m/s : il est refusé.
-- Exemple, le 13 h 25 rejoué : 0,04996 m/s.
-- Ce chiffre vient de la ligne des mains prise au pire, c'est-à-dire avec la
-  plus grande erreur de l'OS sur les essais GPU : +0,8 cm en profondeur,
-  +3 cm en hauteur.
-- Sur la ligne vue, au même serrage, on aurait 0,27 m/s. Avec le calage
-  ramené à μ 0,8 (§32.1), on tombe à 0,03 m/s au pire.
+La règle, calculée au serrage d'après le poids (`ManipulationService.vitesse_port`) :
+- la base n'est jamais plus rapide que la vitesse que le serrage tient :
+  min(0,15, `vitesse_qui_tient`) ;
+- sous `vitesse_port_min_m_s` (0,05 m/s), pas de port : le carton est
+  reposé à sa place (repose sûre) avant tout pas ;
+- la prise échoue alors avec « port non tenable à vitesse utile ». La raison
+  donne le serrage obtenu et la vitesse calculée, arrondie par défaut
+  puisque c'est un plafond. Pour une app du SDK, le code est TOO_HEAVY.
+- Le test est `test/test_port_tenable.py`.
 
-Avec un refus sous 0,05 m/s, les mains caoutchouc ne portent donc presque
-plus le carton T1. C'est à décider avant de brancher la règle.
+Ce que cela change, mesuré sur le robot simulé (mains caoutchouc, carton de
+la scène T1) :
+- 1 kg : 0,039 m/s calculés, refusé ;
+- 0,5 kg : 0,050 à 0,052 m/s selon la prise, porté à cette vitesse
+  (le 13 h 25 rejoué donne 0,04996 m/s : refusé) ;
+- 0,3 kg : porté au plafond de 0,15 m/s.
+
+Ce chiffre vient de la ligne des mains prise au pire, avec les plus grandes
+erreurs de l'OS sur les essais GPU (+0,8 cm en profondeur, +3 cm en hauteur).
+Sur la ligne vue, au même serrage, le 13 h 25 tiendrait 0,27 m/s. Les modèles
+de basculement sont calés sur l'ancien frottement (§32.1) : le prochain T1 les
+recalera.
+
+**Tests existants : 39 sur 211 changent de sens.** Ils prennent le carton de
+la scène T1 et attendaient qu'il soit tenu, puis porté. Avec la règle, il est
+refusé. Seul `test_port_vitesse` vérifiait la vitesse de port elle-même ; les
+38 autres vérifient la chaîne de prise (calibration, géométrie, pesée,
+retour, planificateur, SDK, rejeux). Sans le plancher, la vitesse calculée
+restant le plafond, les 38 repassent tous.
