@@ -529,3 +529,34 @@ def choisir(mesures: Mapping[str, Mapping[str, Optional[float]]], niveau: str = 
                   f"marge)" if len(passent) > 1 else
                   f"prise retenue pour l'essai de 4 m : {choix} ({v:.3f} N·m)")
     return choix, lignes
+
+
+def critere_b(choix_a: Optional[str], lignes: List[str],
+              mesures: Mapping[str, Mapping[str, Optional[float]]],
+              seuils: Mapping[str, Mapping[str, Optional[float]]], niveau: str = "port",
+              seuil_nm: float = CRITERE * POUSSEE_PAS_NM) -> Tuple[Optional[str], List[str]]:
+    """Critère B, bloquant (décision du 16 décembre 2026, docs/validation_dex3.md
+    §10.4) : après choisir (le compté, critère A), une prise n'est retenue pour
+    l'essai de 4 m que si son seuil quasi statique au même serrage
+    (`seuils[prise][niveau]`, None : pas mesuré, ne passe pas) atteint aussi
+    `seuil_nm` ; parmi celles qui passent A et B, la plus grande marge ; aucune
+    si choisir n'en retenait aucune. Rend (prise ou None, lignes du bilan)."""
+    lignes, passent = list(lignes), []
+    for nom, par_niveau in mesures.items():
+        v, s = par_niveau.get(niveau), (seuils.get(nom) or {}).get(niveau)
+        b = s is not None and s >= seuil_nm - 1e-9
+        lignes.append(f"prise {nom} : seuil quasi statique "
+                      + ("pas mesuré" if s is None else f"{s:.3f} N·m")
+                      + f" au serrage « {niveau} » (critère B, bloquant : "
+                      + ("passe)" if b else "ne passe pas)"))
+        if b and v is not None and v >= seuil_nm - 1e-9:
+            passent.append((v, nom))
+    if choix_a is None or not passent:
+        lignes.append(f"aucune prise ne passe A et B ({seuil_nm:.2f} N·m comptés et en seuil "
+                      f"quasi statique) : pas d'essai de 4 m"
+                      + ("" if choix_a is None else f" ({choix_a} ne passe pas B)"))
+        return None, lignes
+    v, choix = max(passent)
+    lignes.append(f"prise retenue pour l'essai de 4 m, A et B passés : {choix} ({v:.3f} N·m "
+                  f"comptés)")
+    return choix, lignes

@@ -915,6 +915,7 @@ def main():
     print(f"  robot avant la boucle : {bridge.remettre_debout(q0v, pos0, lacet0)}", flush=True)
     mesures = {}
     mesures_variantes = {}      # à part : jamais retenues par B.choisir (§10.4)
+    seuils_mesures = {}         # seuil quasi statique compté, prises de dex3.PRISES (critère B)
     raisons_non_mesure = []
     detail = []
     try:
@@ -994,6 +995,14 @@ def main():
                         res["texte"] += (f" ; compté au plus le premier essai, mesuré tel quel "
                                          f"({premier['mesure']:.3f} N·m)")
                     table[nom_prise][niveau] = res.get("retenu")
+                    if variante is None:
+                        # Critère B : le seuil de l'essai compté, au plus celui
+                        # du premier s'il n'a pas fallu redresser (comme A).
+                        s_ = res.get("seuil")
+                        if premier is not None and res.get("a_redresser") is None \
+                                and s_ is not None and premier.get("seuil") is not None:
+                            s_ = min(s_, premier["seuil"])
+                        seuils_mesures.setdefault(nom_prise, {})[niveau] = s_
                     detail.append((nom_prise, etat["niveau"], res))
                     print(f"  [{sim_t[0]:6.1f}s] prise {nom_prise}, serrage {etat['niveau']} : "
                           f"{res['texte']}", flush=True)
@@ -1038,6 +1047,8 @@ def main():
     for ligne in hors.bilan():
         print(f"  {ligne}")
     choix, lignes = B.choisir(mesures) if not raisons_non_mesure else (None, [])
+    # Critère B, bloquant (décision du 16 décembre 2026) : le seuil quasi statique aussi.
+    choix, lignes = B.critere_b(choix, lignes, mesures, seuils_mesures)
     for ligne in lignes:
         print(f"  {ligne}")
     # Les variantes du banc, à part : la décision est la règle du §10.4 (A à E).
