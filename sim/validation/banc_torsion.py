@@ -3,9 +3,8 @@ Frottement de torsion des contacts des mains (docs/validation_dex3.md, §8) : ce
 qui se calcule sans Isaac Sim, vérifié par la CI (test/test_banc_torsion.py) —
 le couple qu'un contact retient en rotation autour de sa normale, les rayons
 de torsion réalistes et prudents des mains, les cas du banc minimal W8
-(test_isaac_w8_torsion.py) et la lecture de ses mesures ; et, pour les bancs
-Isaac (W7, T1, posture), regler_torsion(), qui pose ces rayons sur les formes
-de collision des mains.
+(test_isaac_w8_torsion.py) et la lecture de ses mesures ; et regler_torsion(),
+qui pose ces rayons sur les formes de collision de W8.
 
 Ce que dit PhysX 5 (en-têtes du SDK 5.3.1, PxShape.h et PxSceneDesc.h) :
   - les points de contact à moins de frictionCorrelationDistance (2,5 cm par
@@ -26,8 +25,8 @@ retenu, au millième près, sans rayon et avec, pour les quatre formes (plaque
 avec 0, 3 et 10 mm). Un contact à un seul point ne retient rien, rayon ou pas ;
 un contact à plusieurs points d'ancrage retient par leur écart : la paume
 Dex3-1 et la main caoutchouc, posées à plat, touchent par 3 points étalés sur
-7,3 cm. Les rayons restent posés par les bancs (sans effet mesurable ; les
-retirer changerait des tests existants) : aucun résultat n'en dépend.
+7,3 cm. Inertes, ils ne sont plus posés par les bancs W7, T1 et posture
+(décision du 16 décembre 2026) ; W8 seul les pose, pour les mesurer.
 """
 from __future__ import annotations
 
@@ -77,13 +76,13 @@ RIEN_NM = 0.02
 # 7 à 12 N. Hypothèse prudente, non mesurée (sa raideur dans l'épaisseur n'est
 # pas publiée pour ces cartons) : le vrai patch est plus grand.
 # W8 (9/12/2026) : sans effet dans Isaac Sim 6.1, ni sur un point ni sur un
-# contact étalé (en-tête du module) ; gardés, aucun résultat n'en dépend.
+# contact étalé (en-tête du module) ; les cas de W8 seuls les posent.
 ENFONCEMENT_M = 0.0001
 RAYONS_DEX3 = {"hand_palm_link": 0.003, "hand_thumb": 0.0005, "hand_index": 0.0005,
                "hand_middle": 0.0005}
 RAYONS_CAOUTCHOUC = {"rubber_hand": 0.0005, "wrist_yaw_link": 0.0005}
 
-# Résultat de W8, lu par W7 (même lancement, dans /isaac-sim/videos).
+# Résultat de W8 (dans /isaac-sim/videos), gardé avec son relevé.
 FICHIER_W8 = "torsion_w8.json"
 
 
@@ -106,14 +105,6 @@ def couple_disque(mu: float, force_n: float, rayon_m: float) -> float:
     """Couple (N·m) qu'un disque de contact de rayon r, pression uniforme,
     retient autour de sa normale : (2/3) μ N r."""
     return 2.0 / 3.0 * mu * force_n * rayon_m
-
-
-def rayons_physx(rayons: Mapping[str, float], facteur: Optional[float]) -> Dict[str, float]:
-    """Les rayons à poser dans PhysX pour qu'il retienne au plus le couple
-    réaliste : divisés par le facteur que W8 a mesuré s'il dépasse 1 (PhysX
-    retiendrait plus que μ N r), jamais multipliés (en deçà, c'est prudent)."""
-    k = 1.0 if facteur is None or not facteur > 1.0 else float(facteur)
-    return {m: r / k for m, r in rayons.items()}
 
 
 # ---------------------------------------------------------------------------
@@ -376,21 +367,6 @@ def ecrire_resultat(chemin: Path, confirmee: Optional[bool], facteur: Optional[f
     Path(chemin).write_text(json.dumps({"confirmee": confirmee, "facteur": facteur,
                                         "regle": regle, "mesures": mesures},
                                        ensure_ascii=False, indent=1), encoding="utf-8")
-
-
-def lire_resultat(chemin: Path) -> Tuple[Optional[float], Optional[str], str]:
-    """(facteur, règle, texte du journal) du dernier W8, ou (None, None, ce
-    qui manque) : les bancs gardent alors le facteur 1 et la règle « max »
-    (PhysX prend le plus grand des deux rayons ; W8 le vérifie)."""
-    try:
-        d = json.loads(Path(chemin).read_text(encoding="utf-8"))
-        facteur = d.get("facteur")
-        facteur = float(facteur) if facteur is not None and math.isfinite(float(facteur)) else None
-        regle = d.get("regle") if d.get("regle") in ("max", "min") else None
-    except (OSError, ValueError, TypeError) as exc:
-        return None, None, f"W8 pas lu ({type(exc).__name__}) : facteur 1, rayon sur les mains seules"
-    return facteur, regle, (f"W8 : facteur {facteur:.2f}" if facteur is not None else
-                            "W8 : facteur non mesuré") + f", règle {regle or '?'}"
 
 
 # ---------------------------------------------------------------------------

@@ -10,6 +10,26 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### Décisions du 16/12 : le frottement des bancs à la règle, les rayons de torsion retirés, le critère B bloquant
+
+- Bancs T1 et de posture : les mains caoutchouc passent à μ 0,8 (statique et
+  dynamique), combinées au plus petit (`banc_prise.FROTTEMENT_CAOUTCHOUC`),
+  comme W7 et W8. Jusqu'ici, 1,2 / 1,0 en moyenne avec le carton, soit 1,1 et
+  0,9 : plus favorable que la règle de l'OS. Tous les essais T1 et de posture
+  passés en profitaient. L'effet est documenté (docs/validation_port_carton.md
+  §32.1), et les modèles de basculement calés sur ces essais sont à recaler.
+  Nouveau test : `test/test_frottement_bancs.py`.
+- Rayons de torsion retirés de W7, T1 et du banc de posture : W8 les avait
+  mesurés inertes. W8 seul les pose encore. `test/test_banc_torsion.py` est
+  adapté, avec accord.
+- Critère B bloquant pour l'essai de 4 m : seuil quasi statique ≥ 0,26 N·m.
+  W7 l'applique après le choix sur le compté (`banc_dex3_prise.critere_b`,
+  `test/test_critere_b.py`).
+- Pas encore branché : le port à la vitesse calculée par l'OS, avec un refus
+  sous 0,05 m/s. Rejoué, il fait refuser le carton T1 aux mains caoutchouc
+  dans 39 tests existants (§32.4) : c'est à décider.
+- `ReglagesPrise.mains_a_plat` reste désactivé par défaut.
+
 ### Essais GPU du 13/12 : W7 mesure toujours, le contact du T1 relevé, le redressement vérifie sa course
 
 - Banc W7 (prise Dex3-1) :

@@ -4,16 +4,17 @@ Frottement de torsion des contacts des mains, sans GPU (docs/validation_dex3.md,
 
   1. le bras de levier moyen du frottement sur un patch (disque uniforme 2/3,
      parabolique 8/15, bande 16 / (15 π)) ;
-  2. les rayons de torsion des mains, jamais plus favorables que le modèle du
-     plus petit patch plausible de chaque forme ; ramenés au facteur de PhysX
-     s'il dépasse 1, jamais grossis ;
+  2. les rayons de torsion des mains (les cas de W8), jamais plus favorables
+     que le modèle du plus petit patch plausible de chaque forme ;
   3. les cas du banc minimal W8, leur théorie, le contrôle de l'outil, la
      lecture des mesures (hypothèse confirmée, infirmée, non jugée ; facteur ;
-     règle de combinaison) et le résultat lu par W7 ;
+     règle de combinaison) et le résultat écrit ;
   4. les maillages (STL binaire et texte) et le point de contact d'une forme ;
-  5. W8 et son lancement ; les rayons posés par W7 et par les bancs à paumes
-     caoutchouc (T1, posture), avant le départ de la physique.
+  5. W8 et son lancement ; aucun rayon posé par W7, T1 ni le banc de
+     posture (inertes, W8 du 9/12 ; retirés le 16 décembre 2026, accord de
+     l'utilisateur pour modifier ce test).
 """
+import json
 import math
 import struct
 import subprocess
@@ -67,9 +68,6 @@ check(f"Bouts des doigts et du pouce (arrondis de 9 et 13 mm, enfoncés de "
 check(f"Main caoutchouc (bosse de {1000 * r_bosse:.1f} mm, Hertz sous 10 N, 2 à 8 MPa) : leviers "
       f"{', '.join(f'{1000 * v:.2f}' for v in leviers_caoutchouc)} mm ; rayon pris 0,5 mm, sous le "
       f"plus petit", all(r <= min(leviers_caoutchouc) for r in T.RAYONS_CAOUTCHOUC.values()))
-check("Rayons ramenés au facteur de PhysX s'il dépasse 1 (divisés), jamais grossis",
-      T.rayons_physx({"a": 0.003}, 1.5) == {"a": 0.002} and T.rayons_physx({"a": 0.003}, 0.6) == {"a": 0.003}
-      and T.rayons_physx({"a": 0.003}, None) == {"a": 0.003})
 
 section("3. Le banc minimal W8 : cas, théorie, outil, lecture")
 cas = T.cas_banc()
@@ -116,10 +114,9 @@ check("Infirmée : un point qui retient sans rayon, ou un rayon qui n'y change r
 with tempfile.TemporaryDirectory() as d:
     chemin = Path(d) / T.FICHIER_W8
     T.ecrire_resultat(chemin, c1, 1.25, "min", mesures())
-    lu = T.lire_resultat(chemin)
-    manque = T.lire_resultat(Path(d) / "absent.json")
-check(f"Résultat de W8 relu par W7 ({lu[2]}) ; absent : facteur 1, rayon sur les mains seules",
-      lu[0] == 1.25 and lu[1] == "min" and manque[:2] == (None, None) and "pas lu" in manque[2])
+    lu = json.loads(chemin.read_text(encoding="utf-8"))
+check("Résultat de W8 écrit : verdict, facteur, règle et mesures",
+      lu["confirmee"] is c1 and lu["facteur"] == 1.25 and lu["regle"] == "min" and lu["mesures"])
 
 section("4. Maillages")
 tri = np.array([[[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[1, 0, 0], [1, 1, 0], [0, 1, 0]]], dtype=float)
@@ -146,7 +143,7 @@ section("5. W8, son lancement, et les rayons posés par les bancs")
 W8 = (RACINE / "sim" / "validation" / "test_isaac_w8_torsion.py").read_text(encoding="utf-8")
 check("W8 : carton et formes sans pesanteur, formes poussées de 10 N sur une glissière, couple par "
       "PhysxForceAPI, rapport de contact, essai de couple de W7, rayons posés par regler_torsion "
-      "avant world.reset(), résultat écrit pour W7, verdicts dits",
+      "avant world.reset(), résultat écrit, verdicts dits",
       "CreateDisableGravityAttr().Set(True)" in W8 and "PrismaticJoint.Define(" in W8
       and 'CreateAxisAttr("Y")' in W8 and "PhysxForceAPI.Apply(" in W8 and "T.SERRAGE_N" in W8
       and "PhysxContactReportAPI.Apply(" in W8 and "B.EssaiCouple(" in W8
@@ -158,7 +155,7 @@ LP_CHEMIN = RACINE / "deploy" / "machine_gpu" / "lancer_posture.sh"
 LP = LP_CHEMIN.read_text(encoding="utf-8")
 refus = [subprocess.run(["bash", str(LP_CHEMIN), *a.split()], capture_output=True, text=True)
          for a in ("--torsion --prise", "--torsion --mains dex3", "--torsion --frottement-mains 1.2")]
-check("lancer_posture.sh --torsion lance W8 (torsion_w8.log, .csv, .json gardé pour W7) ; seul : "
+check("lancer_posture.sh --torsion lance W8 (torsion_w8.log, .csv, .json gardé) ; seul : "
       "refusé avec --prise, --mains dex3 ou --frottement-mains ; bash valide",
       "test_isaac_w8_torsion.py" in LP and "torsion_w8.json" in LP and "torsion_w8.csv" in LP
       and all(r.returncode == 1 and "--torsion se lance seul" in r.stdout for r in refus)
@@ -166,13 +163,14 @@ check("lancer_posture.sh --torsion lance W8 (torsion_w8.log, .csv, .json gardé 
 W7 = (RACINE / "sim" / "validation" / "test_isaac_w7_dex3_prise.py").read_text(encoding="utf-8")
 BP = (RACINE / "sim" / "validation" / "banc_prise.py").read_text(encoding="utf-8")
 prep = BP[BP.find("def preparer_scene("):BP.find("def tables_t1(")]
-check("W7 : rayons des mains Dex3-1 (RAYONS_DEX3, ramenés au facteur de W8) posés avant world.reset() ; "
-      "T1 et posture : ceux des mains caoutchouc, dans la préparation commune, avant world.reset()",
-      "T.regler_torsion(" in W7 and "T.RAYONS_DEX3" in W7 and "T.lire_resultat(" in W7
-      and W7.find("T.regler_torsion(") < W7.find("\n    world.reset()\n")
-      and "torsion_caoutchouc(stage)" in prep
-      and prep.find("mains_caoutchouc(stage)") < prep.find("torsion_caoutchouc(stage)")
-      < prep.find("\n    world.reset()\n") and "T.RAYONS_CAOUTCHOUC" in BP)
+T1 = (RACINE / "sim" / "validation" / "test_isaac_t1_tri_usine.py").read_text(encoding="utf-8")
+W5 = (RACINE / "sim" / "validation" / "test_isaac_w5_gr00t_posture.py").read_text(encoding="utf-8")
+check("Aucun rayon de torsion posé par W7, T1 ni le banc de posture (inertes, retirés le 16/12) ; "
+      "W8 seul en pose, pour les mesurer ; T1 et posture passent par la préparation commune",
+      all("regler_torsion(" not in t and "RAYONS_" not in t and "torsion_caoutchouc" not in t
+          for t in (W7, BP, T1, W5))
+      and "T.regler_torsion(" in W8 and "mains_caoutchouc(stage)" in prep
+      and "preparer_scene(" in T1 and "preparer_scene(" in W5)
 
 print(f"\n{'=' * 66}")
 print(f"  Résultats : {'Tous les tests passés' if FAIL == 0 else str(FAIL) + ' échec(s)'}")

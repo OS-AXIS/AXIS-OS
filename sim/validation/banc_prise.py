@@ -40,15 +40,28 @@ RAIDIS = ("wrist_roll_joint", "wrist_pitch_joint", "wrist_yaw_joint", "elbow_joi
           "shoulder_yaw_joint")
 
 
+# Frottement des mains caoutchouc dans les bancs : jamais plus favorable que
+# la règle de l'OS (ReglagesPrise.frottement_serrage, μ 0,8), en statique comme
+# en dynamique, combiné au plus petit (PhysX : « min » l'emporte sur la moyenne
+# du carton) ; comme les mains de W7 et W8. Jusqu'au 16 décembre 2026, 1,2 et
+# 1,0 en moyenne avec le carton (1,0 / 0,8) : 1,1 et 0,9 (docs/
+# validation_port_carton.md §32).
+FROTTEMENT_CAOUTCHOUC = 0.8
+
+
 def mains_caoutchouc(stage, racine: str = "/World/g1") -> int:
-    """Lie aux mains du robot le matériau des mains caoutchouc du G1 (W3 :
-    frottement statique 1,2, dynamique 1,0). AVANT world.reset() : ignoré
-    après. Rend le nombre de prims liés (bancs T1 et de posture)."""
+    """Lie aux mains du robot le matériau des mains caoutchouc du G1
+    (FROTTEMENT_CAOUTCHOUC, statique et dynamique, combiné au plus petit).
+    AVANT world.reset() : ignoré après. Rend le nombre de prims liés (bancs T1
+    et de posture)."""
     from isaacsim.core.api.materials import PhysicsMaterial
-    from pxr import UsdShade
+    from pxr import PhysxSchema, UsdShade
     PhysicsMaterial(prim_path="/World/Materiaux/caoutchouc",
-                    static_friction=1.2, dynamic_friction=1.0)
-    mat = UsdShade.Material(stage.GetPrimAtPath("/World/Materiaux/caoutchouc"))
+                    static_friction=FROTTEMENT_CAOUTCHOUC,
+                    dynamic_friction=FROTTEMENT_CAOUTCHOUC)
+    prim_mat = stage.GetPrimAtPath("/World/Materiaux/caoutchouc")
+    PhysxSchema.PhysxMaterialAPI.Apply(prim_mat).CreateFrictionCombineModeAttr().Set("min")
+    mat = UsdShade.Material(prim_mat)
     n = 0
     for prim in stage.Traverse():
         nom = prim.GetName()
@@ -57,24 +70,6 @@ def mains_caoutchouc(stage, racine: str = "/World/g1") -> int:
                 mat, UsdShade.Tokens.weakerThanDescendants, "physics")
             n += 1
     return n
-
-
-def torsion_caoutchouc(stage, racine: str = "/World/g1",
-                       resultat_w8: str = "/isaac-sim/videos/torsion_w8.json") -> str:
-    """Le rayon de torsion des mains caoutchouc (banc_torsion.RAYONS_CAOUTCHOUC :
-    0,5 mm) sur leurs formes de collision, ramené au facteur de PhysX que W8
-    a mesuré s'il a tourné (docs/validation_dex3.md §8). W8 du 9/12 (§9) : sans
-    effet mesurable dans Isaac Sim 6.1 — un contact à un seul point ne retient
-    rien, rayon ou pas ; un contact étalé retient par ses points d'ancrage.
-    Gardé, aucun résultat n'en dépend. AVANT world.reset(). Rend ce qu'il en
-    dit au journal."""
-    import banc_torsion as T
-    facteur, regle, texte_w8 = T.lire_resultat(resultat_w8)
-    _, texte = T.regler_torsion(stage, racine, T.rayons_physx(T.RAYONS_CAOUTCHOUC, facteur))
-    if regle == "min":
-        texte_w8 += (" ; PhysX prend le plus petit des deux rayons : il faudrait le poser aussi "
-                     "sur les cartons (non fait ici)")
-    return f"mains caoutchouc, {texte} ; {texte_w8}"
 
 
 def profil_robot_banc(graine: int) -> Tuple[str, str]:
@@ -122,8 +117,8 @@ def preparer_scene(world, stage, avant_reset: Optional[Callable[[], None]] = Non
     2026 : mains posées avant les corps rigides, « Simulation view object is
     invalidated »)."""
     n = mains_caoutchouc(stage)
-    journal(f"mains caoutchouc : {n} prim(s) lié(s)")
-    journal(torsion_caoutchouc(stage))
+    journal(f"mains caoutchouc : {n} prim(s) lié(s), frottement {FROTTEMENT_CAOUTCHOUC:g} "
+            f"statique et dynamique, combiné au plus petit")
     for ligne in eclairer(stage):
         journal(ligne)
     if avant_reset is not None:

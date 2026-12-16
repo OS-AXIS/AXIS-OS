@@ -602,6 +602,10 @@ de 10 N par forme, μ 0,8, deux contacts par carton :
 
 ### 9.2 Les rayons de torsion de #62 : gardés, sans effet ; pourquoi
 
+**16 décembre 2026 : retirés** de W7, T1 et du banc de posture, avec ton accord
+(test/test_banc_torsion.py vérifie maintenant qu'aucun de ces bancs ne les pose) ;
+W8 seul les pose encore, pour les mesurer. Ce qui suit est l'état d'avant.
+
 Ils sont posés par W7, T1 et le banc de posture (`banc_torsion.regler_torsion`).
 W8 a montré qu'ils ne changent rien : aucun résultat n'en dépend, ni dans un sens
 ni dans l'autre. Les retirer changerait des vérifications de tests existants
@@ -852,8 +856,9 @@ refermée de 4° en repli ; D et D+ aussi dans la séquence de l'OS.** Les varia
 Critères fixés avant l'essai (les variantes ont leur bilan à part, A, B et D ; le choix de la prise de l'essai de 4 m
 reste celui de choisir, sur dex3.PRISES seulement) :
 - A, celui de l'utilisateur, inchangé : compté ≥ 0,26 N·m (2 × 0,13), le plus petit des deux sens ;
-- B, robustesse : seuil quasi statique ≥ 0,26 N·m — une garde que je vous présente à côté de A ; c'est à vous de
-  dire si elle bloque ;
+- B, robustesse : seuil quasi statique ≥ 0,26 N·m, le plus petit des deux sens — **bloquant** (décision de
+  l'utilisateur du 16 décembre 2026) : une prise n'est retenue pour l'essai de 4 m que si elle passe A et B
+  (banc_dex3_prise.critere_b, appliqué par W7 après choisir ; test/test_critere_b.py) ;
 - C, mécanisme : D+ : doigts ≥ 4,2 N par main ; lacet : ouverture ≤ 2,5° et doigts ≥ 4,8 N ;
 - D, matériel : couple des doigts ≤ 0,45 N·m, aucun refus des garde-fous ;
 - E, répétition : D+ et D+ (bis) à ±0,05 N·m.

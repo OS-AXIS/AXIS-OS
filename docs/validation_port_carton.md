@@ -3951,3 +3951,80 @@ scène T1.
 4. **Tenir l'orientation des mains au levage et au RAMENER** (compenser
    l'affaissement, q + τ/kp) : le carton resterait droit sans redressement.
    Cela touche toutes les prises : proposé, pas fait.
+
+## 32. Décisions du 16 décembre 2026 : le frottement à la règle, les rayons de torsion retirés, le critère B bloquant ; le port à la vitesse calculée, mesuré avant d'être branché
+
+### 32.1 Le frottement des mains caoutchouc ramené à la règle (μ 0,8)
+
+- **Avant** : T1 (depuis sa création, le 13 octobre) et le banc de posture
+  (depuis le 20 novembre) posaient des mains à 1,2 (statique) / 1,0
+  (dynamique). Le carton du banc est à 1,0 / 0,8, et PhysX combinait les deux
+  en moyenne : 1,1 et 0,9. Les cartons de campagne de T1 étaient déjà
+  combinés au plus petit, mais avec μ tiré jusqu'à 1,2.
+- **Maintenant** : mains à 0,8 en statique comme en dynamique, combinées au
+  plus petit (`banc_prise.FROTTEMENT_CAOUTCHOUC`), comme les mains de W7 et
+  les formes de W8. On a donc 0,8 / 0,8 avec le carton du banc, et
+  min(0,8, μ tiré) en campagne. `test/test_frottement_bancs.py` le vérifie.
+- **Effet sur les essais passés.** Chaque T1 et chaque banc de posture a tenu
+  son carton avec 37 % de frottement de plus que la règle au repos
+  (1,1 / 0,8) et 12 % de plus en glissant (0,9 / 0,8).
+  - Marge sur le poids : l'OS la jugeait déjà à μ 0,8 (`frottement_serrage`),
+    donc sa logique ne change pas. Mais dans la scène, la vraie marge était
+    1,37 fois celle qu'il croyait : les « rien n'a glissé à la marge 2 » de
+    ces essais étaient optimistes.
+  - Basculement : la torsion de PhysX est proportionnelle à μ. Deux modèles
+    ont été calés sur ces essais à 0,9-1,1 :
+    - celui de l'OS : μ·r = 0,0085 N·m par N, `rayon_contact_port_m`, calé
+      sur le 5/12 et le 8/12 ;
+    - celui du robot simulé : `contacts_t1`.
+  - Pour la nouvelle scène, ces deux modèles sont donc optimistes : d'environ
+    12 % en glissant, jusqu'à 27 % au repos.
+  - Ce qu'il faut donc relire de §25 (serrage du port dimensionné contre le
+    basculement), §26 (0,15 m/s) et §31 (13/12 : glissement à 0,10-0,13 m/s,
+    aucun à 0,03 ou moins) : à μ 0,8, le carton glisserait plus vite, et dès
+    une vitesse plus basse. Les 0,06 m/s calculés le 13/12 seraient moindres.
+  - Prochaine étape : recaler ces modèles sur le prochain T1, avec les
+    colonnes `contact_*` du §31.
+  - W7 et W8 étaient déjà à 0,8 au plus petit : les mesures Dex3
+    (docs/validation_dex3.md §9-10) ne changent pas.
+  - La campagne du robot simulé (tests CPU) tire toujours μ de 0,5 à 1,2 ; ces
+    tests ne changent pas.
+
+### 32.2 Les rayons de torsion retirés ; les mains à plat toujours désactivées par défaut
+
+- **Les rayons de torsion.** W7, T1 et le banc de posture ne les posent plus :
+  W8 a montré le 9/12 qu'ils sont inertes, même sur un contact à un seul
+  point. W8 seul les pose encore, pour les mesurer. Cela ne change rien à la
+  physique. `test/test_banc_torsion.py` est modifié, avec l'accord de
+  l'utilisateur.
+- **Les mains à plat.** `ReglagesPrise.mains_a_plat` reste désactivé par
+  défaut dans l'OS tant que le contact réel du T1 n'est pas mesuré. Les bancs
+  T1 et de posture l'activent pour cette mesure, comme avant.
+
+### 32.3 Le critère B bloquant
+
+Une prise n'est retenue pour l'essai de 4 m que si son seuil quasi statique
+atteint aussi 0,26 N·m (docs/validation_dex3.md §10.4). W7 imprime le verdict
+sur A et B (`banc_dex3_prise.critere_b`).
+
+### 32.4 Le port à la vitesse calculée : mesuré, pas encore branché
+
+La règle a été écrite et rejouée sur toute la suite, puis gardée hors de la
+PR :
+- la vitesse de port vaut min(0,15, `vitesse_qui_tient`), calculée au serrage
+  d'après le poids ;
+- sous 0,05 m/s, le port est refusé : « port jugé non tenable à vitesse
+  utile », carton reposé.
+
+**Résultat : 39 des 211 tests existants changent de sens.**
+- Dans le robot simulé, le carton T1 tenu par les mains caoutchouc ne tient
+  qu'à 0,03-0,05 m/s : il est refusé.
+- Exemple, le 13 h 25 rejoué : 0,04996 m/s.
+- Ce chiffre vient de la ligne des mains prise au pire, c'est-à-dire avec la
+  plus grande erreur de l'OS sur les essais GPU : +0,8 cm en profondeur,
+  +3 cm en hauteur.
+- Sur la ligne vue, au même serrage, on aurait 0,27 m/s. Avec le calage
+  ramené à μ 0,8 (§32.1), on tombe à 0,03 m/s au pire.
+
+Avec un refus sous 0,05 m/s, les mains caoutchouc ne portent donc presque
+plus le carton T1. C'est à décider avant de brancher la règle.
