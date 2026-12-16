@@ -50,6 +50,23 @@ si les plafonds des bras l'arrêtent à 1,5 N·m), et 12 N vrais pour comparer.
      qui s'arrête), l'essai de couple (banc_dex3_prise.EssaiCouple) depuis
      là, puis le carton reposé et les mains rouvertes
 
+Essai du 13 décembre 2026 (§10) : le carton levé, l'essai de couple se fait
+toujours (le vrai chiffre, même penché, à côté du verdict des 3°, qui seul
+décide du compté) ; penché de 3 à 6° mais arrêté, le même serrage est repris
+dans une passe « redressé » (les mains tournées comme l'OS au port, l'angle
+atteint seul compté, puis l'essai) ; sans rien à redresser cette fois, elle ne
+compte pas plus que le premier essai. Le frottement de chaque partie de la
+main, aux ancres du rapport complet de PhysX (la seule place où il le met) :
+qui porte le poids, levé.
+Débat du 15/12 (§10.4) : le seuil quasi statique de chaque essai de couple,
+à côté du chiffre au glissement de 1° (le plus petit du début de la rotation,
+couple montant, et de son arrêt, couple redescendant) ; un niveau qui suit la
+séquence de l'OS (levé au serrage de prise, puis serré au port) ; des
+variantes de D mesurées au banc seulement (banc_dex3_prise.VARIANTES : D+, D+
+répétée le carton 3 mm plus loin, D refermée de 4° en lacet, D dans la
+séquence de l'OS), avec leur bilan à part (critères A, B, D), jamais retenues
+pour l'essai de 4 m.
+
 Les mains sont placées par la cinématique de l'OS (URDF Dex3-1, doigts
 compris : cinematique.ModeleBras), corrigée par les angles mesurés ; leur
 orientation, pour la rotation relative du carton, en vient aussi (angles
@@ -69,6 +86,7 @@ MESURÉ » ou « NON MESURÉ » et ses raisons.
 """
 import csv
 import math
+from dataclasses import replace
 import os
 import sys
 from pathlib import Path
@@ -81,7 +99,9 @@ from axis_os.hal.drivers.isaac_sim.bridge import (  # noqa: E402
 import banc_dex3_prise as B  # noqa: E402
 import banc_torsion as T  # noqa: E402
 from banc_dex3 import HorsLimites, rampe  # noqa: E402
-from banc_prise import demarrer_services, eclairer, gains_prise, poser_devant  # noqa: E402
+from banc_prise import (  # noqa: E402
+    ancres_entete, demarrer_services, eclairer, gains_prise, poser_devant, releve_physx,
+)
 
 POLICIES = Path("/isaac-sim/policies")
 SORTIE = Path("/isaac-sim/videos")
@@ -128,13 +148,17 @@ class CapteursDex3:
         self.raisons = []
         self._carton = ""
         self._physx = None
-        # Du dernier relevé : la force dans toutes les directions par partie
-        # (N ; lire() ne rend que sa composante normale aux flancs : un pouce
-        # sur la face avant ou le dessus y vaut 0), et les points de contact
-        # (nombre, étendue en m : un seul point d'ancrage du frottement en
-        # deçà de 2,5 cm, banc_torsion).
+        # Du dernier relevé : la force de contact par partie, quelle que soit sa
+        # direction (N ; lire() ne rend que sa composante normale aux flancs : un
+        # pouce sur la face avant ou le dessus y vaut 0) — la normale seulement :
+        # PhysX ne met que la part normale dans l'impulsion d'un point (relecture
+        # du 15/12) ; le frottement par partie, aux ancres du rapport complet
+        # (banc_prise.releve_physx ; None : inconnu) ; les points de contact
+        # (nombre, étendue en m).
         self.totaux = {}
         self.points = {}
+        self.frottements = {}
+        self._etat_releve = {}
 
     def preparer(self, stage, racine, carton):
         from pxr import PhysxSchema, UsdPhysics
@@ -175,12 +199,12 @@ class CapteursDex3:
             return {}
         from pxr import PhysicsSchemaTools
         try:
-            entetes, donnees = self._physx.get_contact_report()
+            entetes, donnees, ancres = releve_physx(self._physx, self._etat_releve)
         except Exception as exc:                 # noqa: BLE001
             self.raisons.append(f"relevé du rapport de contact : {exc}")
             self.methode = None
             return {}
-        forces, totaux, points = {}, {}, {}
+        forces, totaux, points, frott = {}, {}, {}, {}
         for h in entetes:
             a = str(PhysicsSchemaTools.intToSdfPath(h.actor0))
             b = str(PhysicsSchemaTools.intToSdfPath(h.actor1))
@@ -200,7 +224,18 @@ class CapteursDex3:
             n, e = points.get(main, (0, 0.0))
             etendue = max((math.dist(u, v) for u in pts for v in pts), default=0.0)
             points[main] = (n + len(pts), max(e, etendue))
+            try:                                 # à part : ne coupe pas les forces
+                pa = ancres_entete(h, ancres, 1.0 if self.corps.get(a) == main else -1.0)
+            except Exception:                    # noqa: BLE001
+                pa = None
+            if pa is None or (main in frott and frott[main] is None):
+                frott[main] = None
+            else:
+                v = frott.get(main) or [0.0, 0.0, 0.0]
+                frott[main] = [v[k] + sum(i_[k] for _, i_ in pa) for k in range(3)]
         self.totaux, self.points = totaux, points
+        self.frottements = {m: (None if v is None else math.sqrt(sum(x * x for x in v)) / self.dt)
+                            for m, v in frott.items()}
         return forces
 
 
@@ -417,8 +452,9 @@ def main():
                hauteur_visee=0.95, decalage_cadre=(0.20, 0.0))
     video_ok = rec.start()
     etat = {"k": 0, "chute": None, "prise": "", "niveau": "", "phase": "debout", "couple": 0.0,
-            "rot": 0.0, "rot_carton": 0.0, "vrai": (0.0, 0.0), "lu": (0.0, 0.0),
-            "parts": {}, "totaux": {}, "points": {}, "ecart": (0.0, 0.0), "reserve": 0.0}
+            "rot": 0.0, "rot_carton": 0.0, "mains": 0.0, "vrai": (0.0, 0.0), "lu": (0.0, 0.0),
+            "parts": {}, "totaux": {}, "points": {}, "frottements": {}, "ecart": (0.0, 0.0),
+            "reserve": 0.0, "lacet": 0.0, "ouverture": (0.0, 0.0)}
     releve = []
 
     def couples_estimes():
@@ -449,6 +485,7 @@ def main():
         etat["k"] += 1
         st = read_state()
         tau, tau_v = couples_estimes(), couples_vrais()
+        etat["doigts_max"] = max(etat.get("doigts_max", 0.0), plus_grand(tau_v))
         for ligne in hors.relever(sim_t[0], etat["phase"], st.joint_pos, st.joint_vel, tau_v):
             print(f"  {ligne}", flush=True)
         pc, _ = carton.get_world_pose()
@@ -458,6 +495,10 @@ def main():
             "phase": etat["phase"], "couple_nm": f"{etat['couple']:.3f}",
             "rotation_rel_deg": f"{math.degrees(etat['rot']):.3f}",
             "rotation_carton_deg": f"{math.degrees(etat['rot_carton']):.3f}",
+            "mains_tournees_deg": f"{math.degrees(etat['mains']):.3f}",
+            "lacet_commande_deg": f"{math.degrees(etat['lacet']):.2f}",
+            "ouverture_main_g_deg": f"{math.degrees(etat['ouverture'][0]):.2f}",
+            "ouverture_main_d_deg": f"{math.degrees(etat['ouverture'][1]):.2f}",
             "force_vraie_g_n": f"{etat['vrai'][0]:.2f}", "force_vraie_d_n": f"{etat['vrai'][1]:.2f}",
             "force_lue_g_n": f"{etat['lu'][0]:.2f}", "force_lue_d_n": f"{etat['lu'][1]:.2f}",
             **{f"{k}_{c}_n": f"{parts.get((cote, k), 0.0):.2f}"
@@ -472,7 +513,10 @@ def main():
             **{f"etendue_paume_{c}_m": f"{points.get((cote, 'paume'), (0, 0.0))[1]:.4f}"
                for c, cote in (("g", "left"), ("d", "right"))},
             "couple_doigts_max_nm": f"{plus_grand(tau_v):.3f}",
-            "couple_doigts_estime_max_nm": f"{plus_grand(tau):.3f}"})
+            "couple_doigts_estime_max_nm": f"{plus_grand(tau):.3f}",
+            **{f"frottement_{k}_{c}_n": ("" if etat["frottements"].get((cote, k)) is None else
+                                         f"{etat['frottements'][(cote, k)]:.2f}")
+               for k in ("paume", "doigts", "pouce") for c, cote in (("g", "left"), ("d", "right"))}})
         if capture:
             rec.image([f"Prise {etat['prise']} — {etat['niveau']} — {etat['phase']}",
                        f"Serrage vrai {etat['vrai'][0]:.1f} / {etat['vrai'][1]:.1f} N, lu "
@@ -520,9 +564,10 @@ def main():
             reste = max(reste, abs(e))
         return reste <= PAS_BRAS_RAD
 
-    def poser():
-        """Le carton sur son plateau devant le robot (poser_devant), immobile."""
-        poser_devant(robot, carton, plateau, B.X_CARTON, sd.PLATEAU, B.HAUTEUR)
+    def poser(decalage=0.0):
+        """Le carton sur son plateau devant le robot (poser_devant), immobile,
+        `decalage` plus loin (m)."""
+        poser_devant(robot, carton, plateau, B.X_CARTON + decalage, sd.PLATEAU, B.HAUTEUR)
         outil.appliquer(np.zeros(3))
         pendant(1.0)
 
@@ -535,30 +580,46 @@ def main():
         plafond de couple (URDF, celui du JointSafetyGuard)."""
         return min(limites[j].torque_max - abs(tau[j]) for c in BRAS for j in BRAS[c] if j in tau)
 
-    def mesurer_niveau(nom_prise, prise, chaines, niveau, grandeur, valeur):
+    def mesurer_niveau(nom_prise, prise, chaines, niveau, grandeur, valeur, redresser=False,
+                       variante=None, valeur_levage=None):
         """Un serrage d'une prise : le carton posé, les mains en place, la
-        référence des couples, le serrage, le levage, l'essai de couple, le
-        carton reposé et les mains rouvertes. Rend {retenu, texte}."""
-        etat.update(phase="pose du carton", couple=0.0, rot=0.0, rot_carton=0.0)
-        poser()
+        référence des couples, le serrage, le levage (redressé ensuite comme
+        l'OS au port si `redresser` et s'il y a lieu), l'essai de couple, le
+        carton reposé et les mains rouvertes. Rend {retenu : le compté,
+        mesure : le mesuré, a_redresser : l'angle de B.angle_redressement,
+        texte}. `variante` (B.Variante) : dès le serrage, les mains refermées
+        en lacet et les doigts serrés comme elle le dit. `valeur_levage` :
+        serré et levé à ce serrage, puis serré à `valeur`, levé (la séquence
+        de l'OS : B.niveaux_sequence_os)."""
+        etat.update(phase="pose du carton", couple=0.0, rot=0.0, rot_carton=0.0, mains=0.0,
+                    lacet=0.0, doigts_max=0.0)
+        pose_base = dex3.pose_prise(prise, limites_doigts)
+        serres = (None if variante is None or variante.doigts_serres is None else
+                  dex3.pose_prise(replace(prise, doigts=variante.doigts_serres), limites_doigts))
+        poser(0.0 if variante is None else variante.decalage_m)
         c_b, axes_b = carton_bassin()
         normale = {"left": -axes_b[:, 1], "right": axes_b[:, 1]}   # vers le carton
         correction = {"left": np.zeros(3), "right": np.zeros(3)}
         q_vise = {"left": {}, "right": {}}
 
         arrives = {"oui": False}
+        ik_ok = {"oui": True}           # au dernier viser, les deux bras ont trouvé leur pose
 
         def viser(ecart, haut=0.0, tangentiel=False):
             """Les bras vers la prise, la face des paumes à `ecart` des flancs,
-            le carton levé de `haut` ; la cible corrigée de l'écart entre elle
+            le carton levé de `haut`, les mains tournées de etat["mains"]
+            autour de leur ligne (le redressement) ; la cible corrigée de l'écart entre elle
             et la main d'après les angles mesurés (seulement le long du flanc
             une fois en contact), et seulement bras arrivés à leur consigne :
             pendant le trajet, l'écart n'est pas une erreur, et l'intégrer
             ferait dépasser la cible vers le carton. Rend cet écart (m), le
             plus grand."""
-            cibles = B.cibles_contact(prise, c_b + haut * axes_b[:, 2], axes_b, ecart_m=ecart)
+            cibles = B.tourner_cibles(B.cibles_contact(prise, c_b + haut * axes_b[:, 2], axes_b,
+                                                       ecart_m=ecart, lacet_rad=etat["lacet"]),
+                                      axes_b[:, 1], etat["mains"])
             a = angles()
             pire = 0.0
+            ik_ok["oui"] = True
             for cote, chaine in chaines.items():
                 point, n, avant = cibles[cote]
                 e = point - chaine.main(a)
@@ -571,6 +632,8 @@ def main():
                                    {**a, **q_vise[cote]})
                 if sol is not None:
                     q_vise[cote] = sol
+                else:
+                    ik_ok["oui"] = False
                 pire = max(pire, float(np.linalg.norm(e)))
             arrives["oui"] = vers_pose({j: v for c in q_vise for j, v in q_vise[c].items()
                                         if j in adapt.pose_bras})
@@ -613,31 +676,47 @@ def main():
             parts = capteurs.lire(bassin()[1] @ axes_b[:, 1])
             vrai = [sum(parts.get((c, k), 0.0) for k in CapteursDex3.PARTIES)
                     for c in ("left", "right")]
+            # L'ouverture de chaque main (angles mesurés) : le lacet de ses doigts
+            # par rapport au flanc, positif les bouts s'en écartant (§10.2 :
+            # serrer plus ouvrait la main, de 2,3 à 5°).
+            ouv = []
+            for cote, chaine in chaines.items():
+                d_b = chaine.pose(a)[1][:, 0]
+                s_ = 1.0 if cote == "left" else -1.0
+                ouv.append(math.atan2(s_ * float(d_b @ axes_b[:, 1]), float(d_b @ axes_b[:, 0])))
             etat.update(lu=tuple(lu), vrai=tuple(vrai), parts=parts, totaux=dict(capteurs.totaux),
-                        points=dict(capteurs.points), reserve=reserve_plafonds(tau))
+                        points=dict(capteurs.points), frottements=dict(capteurs.frottements),
+                        reserve=reserve_plafonds(tau), ouverture=tuple(ouv))
             return lu, vrai, etat["reserve"]
 
         ecart = ECART_PRES_M
         limite_plafonds = {"vu": False}
         reserve_min = RESERVE_OS_NM if grandeur == "lu" else RESERVE_COMPARAISON_NM
 
+        cible = {"n": valeur if valeur_levage is None else valeur_levage}
+
         def serrer(haut):
-            """Un pas du serrage vers `valeur` (lu ou vrai), dans la réserve des
+            """Un pas du serrage vers cible["n"] (lu ou vrai : `valeur`, ou
+            `valeur_levage` jusqu'en haut du levage), dans la réserve des
             plafonds ; rend l'écart à la force visée (N)."""
             nonlocal ecart
             lu, vrai, reserve = lire()
             f = float(np.mean(lu if grandeur == "lu" else vrai))
-            v = max(-SERRAGE_VITESSE, min(SERRAGE_VITESSE, SERRAGE_GAIN * (valeur - f)))
+            v = max(-SERRAGE_VITESSE, min(SERRAGE_VITESSE, SERRAGE_GAIN * (cible["n"] - f)))
             if reserve < reserve_min and v > 0.0:
                 v, limite_plafonds["vu"] = 0.0, True
             ecart -= v * cfg.control_dt
             etat["ecart"] = (ecart, ecart)
             viser(ecart, haut, tangentiel=True)
-            return valeur - f
+            return cible["n"] - f
 
         etat["phase"] = "serrage"
+        if variante is not None:
+            etat["lacet"] = variante.lacet_rad   # après la référence des couples, mains libres
         t0, tenu = sim_t[0], None
         while sim_t[0] - t0 < SERRAGE_MAX_S and etat["chute"] is None:
+            if serres is not None:
+                rampe(consigne_doigts, serres, PAS_DOIGTS_RAD)
             reste = serrer(0.0)
             pas()
             if abs(reste) < SERRAGE_TOL_N or (limite_plafonds["vu"] and reste > 0.0):
@@ -683,6 +762,27 @@ def main():
             rot, rot_c = rotation_relative(rc_s, rm_s)   # au relevé, pendant le levage aussi
             etat.update(rot=rot, rot_carton=rot_c)
             pas()
+        serre_port = ""
+        if valeur_levage is not None:
+            # La séquence de l'OS : levé au serrage de prise, puis serré au port,
+            # levé, tenu 1 s à la cible ; la rotation depuis le début du levage.
+            etat["phase"] = "serrage au port"
+            cible["n"] = valeur
+            limite_plafonds["vu"] = False     # jugé à nouveau pour ce serrage-ci
+            t0, tenu_p = sim_t[0], None
+            while sim_t[0] - t0 < SERRAGE_MAX_S and etat["chute"] is None:
+                reste = serrer(B.LEVAGE_M)
+                rot, rot_c = rotation_relative(rc_s, rm_s)
+                etat.update(rot=rot, rot_carton=rot_c)
+                pas()
+                if abs(reste) < SERRAGE_TOL_N or (limite_plafonds["vu"] and reste > 0.0):
+                    tenu_p = tenu_p if tenu_p is not None else sim_t[0]
+                    if sim_t[0] - tenu_p >= 1.0:
+                        break
+                else:
+                    tenu_p = None
+            serre_port = (f" ; levé à {np.mean(lu_s):.1f} N lus, puis serré au port, levé : "
+                          f"{np.mean(etat['lu']):.1f} N lus, {np.mean(etat['vrai']):.1f} vrais")
         # Tenue (§9.3) : levé, serrage gardé, B.TENUE_S de plus ; tenu en
         # pendule, il se balance au levage puis s'arrête ; qui glisse continue.
         etat["phase"] = "tenue"
@@ -697,15 +797,70 @@ def main():
         leve = float(carton.get_world_pose()[0][2]) - z0
         tourne, _ = rotation_relative(rc_s, rm_s)
         tient, texte_tenue = B.jugement_levage(leve, tourne, B.vitesse_fin(releve_tenue))
-        texte_base = (f"serrage {atteint} ; levé de {100 * leve:.1f} cm, tourné de "
+        a_redresser = B.angle_redressement(leve, tourne, B.vitesse_fin(releve_tenue), r_os)
+        if redresser and a_redresser is None:
+            texte_tenue += " ; pas à redresser cette fois"
+        elif redresser:
+            # Redressé juste après le levage, comme l'OS au port (service.
+            # _redresser_port) : les deux mains tournent ensemble autour de leur
+            # ligne, départ et arrêt en douceur, à vitesse_redressement_deg_s au
+            # plus ; attente_redressement_s, puis B.TENUE_S ; la même règle des
+            # 3°, sur la rotation que voit l'OS (dans les mains, redressement
+            # déduit : celle des mains voulue ne compte pas).
+            etat["phase"] = "redressement"
+            duree = max(1.0, math.degrees(abs(a_redresser)) / r_os.vitesse_redressement_deg_s)
+            fait, bloque = 0.0, False
+            t0 = sim_t[0]
+            while sim_t[0] - t0 < duree + r_os.attente_redressement_s and etat["chute"] is None:
+                f = min(1.0, (sim_t[0] - t0) / duree)
+                if not bloque:
+                    etat["mains"] = a_redresser * 0.5 * (1.0 - math.cos(math.pi * f))
+                serrer(B.LEVAGE_M)
+                if not bloque and not ik_ok["oui"]:
+                    # Un bras n'y arrive pas : le geste s'arrête là, à l'angle
+                    # atteint (seul compté, comme rd["fait"] de l'OS).
+                    bloque, etat["mains"] = True, fait
+                elif not bloque:
+                    fait = etat["mains"]
+                rot, rot_c = rotation_relative(rc_s, rm_s)
+                etat.update(rot=rot, rot_carton=rot_c)
+                pas()
+            etat["phase"] = "tenue redressée"
+            releve_redresse = []
+            t0 = sim_t[0]
+            while sim_t[0] - t0 < B.TENUE_S and etat["chute"] is None:
+                serrer(B.LEVAGE_M)
+                rot, rot_c = rotation_relative(rc_s, rm_s)
+                etat.update(rot=rot, rot_carton=rot_c)
+                releve_redresse.append((sim_t[0], rot))
+                pas()
+            leve = float(carton.get_world_pose()[0][2]) - z0
+            vu = rotation_relative(rc_s, rm_s)[0] + etat["mains"]
+            tient, texte_redresse = B.jugement_levage(leve, vu, B.vitesse_fin(releve_redresse))
+            texte_tenue += (f" ; redressé comme l'OS, mains tournées de "
+                            f"{math.degrees(etat['mains']):+.2f}°"
+                            + (f" sur {math.degrees(a_redresser):+.2f}° "
+                               "(un bras n'allait pas plus loin)" if bloque else "")
+                            + f", puis : {texte_redresse}")
+        frott = etat["frottements"]
+        porte_txt = " ; ".join(
+            f"{'G' if c == 'left' else 'D'} " + ", ".join(
+                f"{k} " + ("?" if frott.get((c, k)) is None else f"{frott[(c, k)]:.1f}")
+                for k in ("paume", "doigts", "pouce"))
+            for c in ("left", "right"))
+        texte_base = (f"serrage {atteint}{serre_port} ; levé de {100 * leve:.1f} cm, tourné de "
                       f"{math.degrees(tourne):+.2f}° dans les mains ; contacts au serrage, normal/total : "
-                      f"{contacts_txt}")
+                      f"{contacts_txt} ; frottement levé (N, aux ancres ; ? inconnu) : {porte_txt}")
         # Mains en place et serrage atteint : un carton qui ne suit pas le
         # levage, qui tourne encore sous son seul poids, ou qui s'arrête trop
-        # tourné est un résultat, pas une panne du banc : 0 retenu.
+        # tourné est un résultat, pas une panne du banc : 0 compté. Levé,
+        # l'essai de couple se fait quand même (essai du 13/12 : 0 compté sans
+        # mesure) : le vrai chiffre, même penché, à côté du verdict.
+        sortie = {"retenu": None, "mesure": None, "a_redresser": a_redresser,
+                  "texte": f"{texte_base} ; {texte_tenue}"}
         if not tient:
-            sortie = {"retenu": 0.0, "texte": f"{texte_base} : {texte_tenue}"}
-        else:
+            sortie.update(retenu=0.0, texte=f"{texte_base} : {texte_tenue}")
+        if leve >= 0.6 * B.LEVAGE_M:
             # Essai de couple, consignes des bras figées (l'OS tient son serrage
             # au port base arrêtée) ; rotation du carton par rapport aux mains.
             etat["phase"] = "couple"
@@ -734,11 +889,22 @@ def main():
                 f"{'+' if s > 0 else '−'} : {math.degrees(essai.au_repere[s]):+.2f}° (reste "
                 f"{math.degrees(essai.residus.get(s, float('nan'))):+.2f}°)"
                 for s in (1, -1) if s in essai.au_repere)
-            sortie = {"retenu": ret, "texte": (
-                f"{texte_base} ; {texte_tenue} ; glissement {sens}" + (
+            sortie["mesure"] = ret
+            sortie["seuil"] = B.retenu_statique(essai.seuils)
+            if tient:
+                sortie["retenu"] = ret
+            sortie["texte"] += (
+                f" ; glissement {sens}" + (
                     f" ; retenu au-delà du poids {ret:.3f} N·m ({ret / B.POUSSEE_PAS_NM:.1f} poussées)"
                     if ret is not None else " ; essai inachevé")
-                + (f" ; à {essai.couple_repere:.2f} N·m, rotation {repere}" if repere else ""))}
+                + (f" ; à {essai.couple_repere:.2f} N·m, rotation {repere}" if repere else "")
+                + (f" ; seuil quasi statique (la rotation s'arrête, couple redescendant) : "
+                   + ", ".join(f"{'+' if s > 0 else '−'} {essai.seuils[s]:.3f}" for s in (1, -1)
+                               if s in essai.seuils)
+                   + (f" N·m → {sortie['seuil']:.3f} N·m ({sortie['seuil'] / B.POUSSEE_PAS_NM:.1f} "
+                      f"poussées)" if sortie["seuil"] is not None else " N·m")
+                   if essai.seuils else "")
+                + ("" if tient else f" — mesuré tel quel, non compté (règle des {B.POSE_MAX_DEG:g}°)"))
         # Carton reposé, mains rouvertes.
         etat["phase"] = "repose"
         t0 = sim_t[0]
@@ -746,16 +912,21 @@ def main():
             viser(ecart, max(0.0, B.LEVAGE_M * (1.0 - (sim_t[0] - t0) / 2.0)), tangentiel=True)
             pas()
         etat["phase"] = "ouverture"
+        etat["lacet"] = 0.0
         t0 = sim_t[0]
         while sim_t[0] - t0 < 2.0 and etat["chute"] is None:
             ecart = min(ECART_LOIN_M, ecart + 0.05 * cfg.control_dt)
+            if serres is not None:
+                rampe(consigne_doigts, pose_base, PAS_DOIGTS_RAD)
             viser(ecart, tangentiel=True)
             pas()
+        sortie["doigts_max"] = etat["doigts_max"]
         return sortie
 
     # ---- 0. debout, bras en garde -------------------------------------------
     print(f"  robot avant la boucle : {bridge.remettre_debout(q0v, pos0, lacet0)}", flush=True)
     mesures = {}
+    mesures_variantes = {}      # à part : jamais retenues par B.choisir (§10.4)
     raisons_non_mesure = []
     detail = []
     try:
@@ -799,9 +970,9 @@ def main():
             raisons_non_mesure.append(texte_outil)
 
         # ---- 2. les prises ------------------------------------------------------
-        for nom_prise, prise in dex3.PRISES.items():
-            if raisons_non_mesure or etat["chute"] is not None:
-                break
+        def mesurer_prise(nom_prise, prise, niveaux, variante=None):
+            """Une prise (de dex3.PRISES, ou une variante du banc : B.VARIANTES)
+            à ses niveaux de serrage, chacun mesuré par mesurer_niveau."""
             pose_doigts = dex3.pose_prise(prise, limites_doigts)
             modele = ModeleBras(URDF_G1_29DOF_DEX3, main="hand_palm_link",
                                 doigts=pose_doigts).au_contact(*prise.contact_m)
@@ -813,20 +984,50 @@ def main():
                 if rampe(consigne_doigts, pose_doigts, PAS_DOIGTS_RAD) and fini_bras:
                     break
                 pas()
-            mesures[nom_prise] = {}
-            for niveau, grandeur, valeur in B.niveaux_serrage(r_os):
-                if etat["chute"] is not None:
-                    break
-                etat["niveau"] = niveau
-                res = mesurer_niveau(nom_prise, prise, chaines, niveau, grandeur, valeur)
-                mesures[nom_prise][niveau] = res.get("retenu")
-                detail.append((nom_prise, niveau, res))
-                print(f"  [{sim_t[0]:6.1f}s] prise {nom_prise}, serrage {niveau} : "
-                      f"{res['texte']}", flush=True)
-                # Mains rouvertes, en garde, avant le carton suivant.
-                t0 = sim_t[0]
-                while sim_t[0] - t0 < 6.0 and etat["chute"] is None and not vers_garde():
-                    pas()
+            table = mesures if variante is None else mesures_variantes
+            table[nom_prise] = {}
+            res = {}
+            for niveau, grandeur, valeur, valeur_levage in niveaux:
+                # Penché au-delà de 3° mais arrêté, sous l'alerte : le même serrage
+                # repris, redressé juste après le levage comme l'OS au port, puis
+                # mesuré ; c'est ce chiffre-là qui compte.
+                for redresser in (False, True):
+                    if etat["chute"] is not None or (redresser and res.get("a_redresser") is None):
+                        break
+                    etat["niveau"] = f"{niveau} redressé" if redresser else niveau
+                    premier = None if not redresser else res
+                    res = mesurer_niveau(nom_prise, prise, chaines, niveau, grandeur, valeur,
+                                         redresser, variante, valeur_levage)
+                    if (premier is not None and res.get("a_redresser") is None
+                            and premier.get("mesure") is not None and res.get("retenu") is not None):
+                        # Pas penché cette fois : un second essai ne compte pas
+                        # plus que le premier, mesuré tel quel.
+                        res["retenu"] = min(res["retenu"], premier["mesure"])
+                        res["texte"] += (f" ; compté au plus le premier essai, mesuré tel quel "
+                                         f"({premier['mesure']:.3f} N·m)")
+                    table[nom_prise][niveau] = res.get("retenu")
+                    detail.append((nom_prise, etat["niveau"], res))
+                    print(f"  [{sim_t[0]:6.1f}s] prise {nom_prise}, serrage {etat['niveau']} : "
+                          f"{res['texte']}", flush=True)
+                    # Mains rouvertes, en garde, avant le carton suivant.
+                    etat["mains"] = 0.0
+                    t0 = sim_t[0]
+                    while sim_t[0] - t0 < 6.0 and etat["chute"] is None and not vers_garde():
+                        pas()
+
+        for nom_prise, prise in dex3.PRISES.items():
+            if raisons_non_mesure or etat["chute"] is not None:
+                break
+            mesurer_prise(nom_prise, prise, [(*n, None) for n in B.niveaux_serrage(r_os)])
+        # Les variantes du banc (débat du 15/12, docs/validation_dex3.md §10) :
+        # la prise de base refermée en lacet, ou les doigts préchargés.
+        disponibles = {n[0]: (*n, None) for n in B.niveaux_serrage(r_os)}
+        disponibles.update({n[0]: n for n in B.niveaux_sequence_os(r_os)})
+        for nom_var, var in B.VARIANTES.items():
+            if raisons_non_mesure or etat["chute"] is not None:
+                break
+            print(f"  [{sim_t[0]:6.1f}s] variante {nom_var} : {var.texte}", flush=True)
+            mesurer_prise(nom_var, dex3.PRISES[var.base], [disponibles[n] for n in var.niveaux], var)
     finally:
         outil.appliquer(np.zeros(3))
         if video_ok:
@@ -840,10 +1041,19 @@ def main():
     print(f"\n{'=' * 66}\n  RÉSULTATS PRISE DEX3 (frottement des mains {frottement:g})\n{'=' * 66}")
     for nom_prise, niveau, res in detail:
         print(f"  {nom_prise:3s} {niveau:11s} {res['texte']}")
+    for nom_prise, niveau, res in detail:
+        if res.get("mesure") is not None:
+            print(f"  {nom_prise:3s} {niveau:20s} mesuré {res['mesure']:.3f} N·m, compté "
+                  f"{res['retenu']:.3f} N·m"
+                  + (f", seuil quasi statique {res['seuil']:.3f} N·m" if res.get("seuil") is not None
+                     else ""))
     for ligne in hors.bilan():
         print(f"  {ligne}")
     choix, lignes = B.choisir(mesures) if not raisons_non_mesure else (None, [])
     for ligne in lignes:
+        print(f"  {ligne}")
+    # Les variantes du banc, à part : la décision est la règle du §10.4 (A à E).
+    for ligne in B.bilan_variantes([d for d in detail if d[0] in mesures_variantes]):
         print(f"  {ligne}")
     check("Mains Dex3-1 vérifiées au démarrage", not any(r.startswith("mains") for r in
                                                        raisons_non_mesure))

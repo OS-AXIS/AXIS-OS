@@ -210,6 +210,20 @@ def _matrice_rotation(v) -> np.ndarray:
     return np.eye(3) + math.sin(a) * kx + (1.0 - math.cos(a)) * kx @ kx
 
 
+def _rigide_tourne(rigide, angle_deg: float):
+    """La pose figée des deux mains (_rigide : centre, poses {côté : (point,
+    orientation, normale)}, serrage, écart) tournée de `angle_deg` autour de
+    la ligne qui joint leurs contacts, par son milieu (sens direct autour de
+    gauche − droite) ; rend (la pose tournée, la matrice de rotation)."""
+    c0, poses, delta0, ecart0 = rigide
+    pg, pd = poses["left"][0], poses["right"][0]
+    milieu = (pg + pd) / 2.0
+    axe = (pg - pd) / max(1e-9, float(np.linalg.norm(pg - pd)))
+    rot = _matrice_rotation(axe * math.radians(angle_deg))
+    return (c0, {c: (milieu + rot @ (p - milieu), rot @ o, rot @ u)
+                 for c, (p, o, u) in poses.items()}, delta0, ecart0), rot
+
+
 def posture_bras(roulis: float, tangage: float, coude: float) -> Dict[str, float]:
     """Cibles des six articulations des bras, pour une posture symétrique.
 
@@ -4387,11 +4401,29 @@ class ManipulationService(IService):
                 self._redressement = None
                 self._reprendre_port(t)
                 return ""
-            angle = -math.copysign(min(abs(vise), reste), vise)
+            voulu = -math.copysign(min(abs(vise), reste), vise)
+            # La course des bras d'abord (essai du 13/12 : « un bras n'allait pas plus
+            # loin » en plein geste, les mains à +7° de leur pose du début du port) : le
+            # geste rejoué sans rien commander. Trop courte pour le remettre à
+            # redressee_deg près, il ne commence pas, et l'OS dit quel bras l'arrête.
+            angle, butee = self._course_redressement(voulu)
+            if abs(angle) < abs(vise) - r.redressee_deg - 1e-9:
+                self._redressement_bloque = True
+                self.stats["redressements_sans_course"] = \
+                    self.stats.get("redressements_sans_course", 0) + 1
+                self._noter(f"port : pas de redressement, {vu} : les bras n'ont pas la course, il "
+                            f"en faudrait {voulu:+.1f}°, ils vont jusqu'à {angle:+.1f}° ({butee}) "
+                            f"— plus de redressement pendant ce port ; le port reprend, l'alerte "
+                            f"à {r.rotation_vue_max_deg:g}° veille")
+                self._redressement = None
+                self._reprendre_port(t)
+                return ""
             rd.update(phase="geste", t_geste=t, angle=angle, fait=0.0, avant=med,
                       duree=max(1.0, abs(angle) / r.vitesse_redressement_deg_s))
             self._noter(f"port : {vu} — les deux mains tournent de {angle:+.1f}° autour de "
-                        f"leur ligne, en {rd['duree']:.1f} s, pour le redresser")
+                        f"leur ligne, en {rd['duree']:.1f} s, pour le redresser ; course des bras "
+                        + ("vérifiée" if not butee else
+                           f"jusque-là seulement ({butee}), {voulu:+.1f}° voulus"))
             return ""
         if rd["phase"] == "geste":
             # Départ et arrêt en douceur (cosinus) : le carton, que le frottement
@@ -4451,14 +4483,8 @@ class ManipulationService(IService):
         bras n'y arrive pas (bornes, tolérances du corps rigide)."""
         if self._rigide is None or self._port0 is None or abs(angle_deg) < 1e-9:
             return self._rigide is not None and self._port0 is not None
-        c0, poses, delta0, ecart0 = self._rigide
-        pg, pd = poses["left"][0], poses["right"][0]
-        milieu = (pg + pd) / 2.0
-        axe = (pg - pd) / max(1e-9, float(np.linalg.norm(pg - pd)))
-        rot = _matrice_rotation(axe * math.radians(angle_deg))
         avant = self._rigide
-        self._rigide = (c0, {c: (milieu + rot @ (p - milieu), rot @ o, rot @ u)
-                             for c, (p, o, u) in poses.items()}, delta0, ecart0)
+        self._rigide, rot = _rigide_tourne(self._rigide, angle_deg)
         q = self._q_port()
         if q is None:
             self._rigide = avant
@@ -4469,6 +4495,51 @@ class ManipulationService(IService):
         self._ecrire_q(q)
         self._q_tenu = dict(q)
         return True
+
+    def _course_redressement(self, angle_deg: float, pas_deg: float = 0.5) -> Tuple[float, str]:
+        """Jusqu'où les deux mains peuvent tourner ensemble autour de leur ligne,
+        dans le sens de `angle_deg` et de autant au plus, sans rien commander :
+        le geste de _tourner_pose_port rejoué par pas de `pas_deg`, chacun
+        résolu depuis le précédent (_q_port). Rend (l'angle atteint, signé ;
+        "" s'il atteint tout, sinon ce qui l'arrête : le bras et l'articulation
+        la plus près de sa butée dans le sens du geste, ou les tolérances du
+        corps rigide)."""
+        if self._rigide is None or self._port0 is None:
+            return 0.0, "pas de pose de port"
+        rigide, graine = self._rigide, self._port0["q"]
+        fait, q_ok = 0.0, dict(graine)
+        try:
+            while abs(fait) < abs(angle_deg) - 1e-9:
+                pas = math.copysign(min(pas_deg, abs(angle_deg) - abs(fait)), angle_deg)
+                self._rigide = _rigide_tourne(self._rigide, pas)[0]
+                self._port0["q"] = q_ok
+                q = self._q_port()
+                if q is None:
+                    break
+                fait, q_ok = fait + pas, q
+            else:
+                return angle_deg, ""
+        finally:
+            self._rigide, self._port0["q"] = rigide, graine
+        pire = None
+        for cote in self._ROULIS:
+            bornes = self._chaine(cote).bornes
+            for j in self._commandables(cote):
+                if j not in bornes or j not in q_ok:
+                    continue
+                lo, hi = bornes[j]
+                sens = q_ok[j] - graine.get(j, q_ok[j])
+                marge = (hi - q_ok[j]) if sens > 0 else (q_ok[j] - lo) if sens < 0 \
+                    else min(hi - q_ok[j], q_ok[j] - lo)
+                if pire is None or marge < pire[0]:
+                    pire = (marge, cote, j)
+        if pire is not None and pire[0] < 0.05:
+            butee = (f"bras {'gauche' if pire[1] == 'left' else 'droit'}, {pire[2]} à "
+                     f"{pire[0]:.2f} rad de sa butée")
+        else:
+            butee = (f"tolérances du corps rigide : une main ne suit plus la pose à "
+                     f"{1000 * self.r.tol_rigide_m:g} mm et {self.r.tol_rigide_deg:g}° près")
+        return fait, butee
 
     def _niveau_debut_port(self, t: float, lecture: float,
                            poids: float) -> Optional[Tuple[float, float]]:

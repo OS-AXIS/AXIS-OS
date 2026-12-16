@@ -37,6 +37,7 @@ test_repose_sure.py 30
 test_calibration_alignement.py 30
 test_calibration_charge.py 28
 test_mission_lock.py 28
+test_redressement_course.py 25
 test_suivi_personne_bac_a_sable.py 24
 test_tri_pile_logicielle.py 24
 test_energie_sante.py 23

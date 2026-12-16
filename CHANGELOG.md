@@ -10,6 +10,58 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
 
 ## [Non publié]
 
+### Essais GPU du 13/12 : W7 mesure toujours, le contact du T1 relevé, le redressement vérifie sa course
+
+- Banc W7 (prise Dex3-1) :
+  - Une fois le carton levé, l'essai de couple se fait toujours. Le vrai
+    chiffre, même penché, est dit à côté du verdict de la règle des 3°, qui
+    seul décide du compté.
+  - Si le carton penche de 3 à 6° mais s'est arrêté, une passe « redressé »
+    reprend le même serrage, tourne les mains comme l'OS au port, puis
+    mesure : c'est ce chiffre-là qui compte (`banc_dex3_prise.angle_redressement`,
+    `tourner_cibles`).
+  - Le paradoxe de D (plus on serre, plus le carton penche) a une explication
+    déduite des maillages et des modèles, que le prochain W7 mesurera (ouverture
+    des mains) : docs/validation_dex3.md §10.
+- Banc T1 : le contact réel de chaque main est relevé pendant le port
+  (`CapteursContactIsaac.geometrie`) : points, étendue, force normale,
+  frottement, ancres et formes. Le frottement se lit aux ancres du rapport
+  complet de PhysX (`banc_prise.releve_physx`), car l'impulsion d'un point n'en
+  porte que la part normale. 11 colonnes `contact_*` dans `t1_prise.csv`, et
+  des lignes au journal. La force et le point du juge sont inchangés.
+- Banc W7 : le frottement de chaque partie de la main (paume, doigts, pouce),
+  aux ancres, au relevé et au texte du levage, pour savoir qui porte le poids.
+  Les colonnes `*_tot_n` valaient la normale.
+- Banc W7, décision du débat Dex3 (docs/validation_dex3.md §10.4) :
+  - variantes de D mesurées au banc seulement (`banc_dex3_prise.VARIANTES`),
+    `dex3.PRISES` inchangé : D+ (index et majeur préchargés à (-0,36 ; -0,41))
+    en tête, répétée, et D refermée de 4° en lacet en repli ;
+  - un niveau qui suit la séquence de l'OS : levé au serrage de prise, puis
+    serré au port ;
+  - le seuil quasi statique de l'essai de couple, à côté du chiffre au 1° : la
+    rampe mesurait un fluage (D au plancher : 0,266 au 1°, seuil ~0,14 rejoué sur
+    le relevé) ; le plus petit du début et de l'arrêt de la rotation, prudent
+    même sous des à-coups ;
+  - l'ouverture mesurée de chaque main ;
+  - critères A à E fixés avant l'essai.
+- OS : avant de commencer, le redressement au port rejoue son geste sans rien
+  commander (`ManipulationService._course_redressement`).
+  - Course insuffisante pour remettre le carton à `redressee_deg` près : le
+    geste ne part pas. L'OS dit quel bras et quelle articulation l'arrêtent,
+    plus de redressement pendant ce port, et l'alerte de 6° veille.
+  - Course limitée mais suffisante : le geste va jusque-là, et l'OS le dit.
+- Constaté au T1 (docs/validation_port_carton.md §31) :
+  - Le carton ne glisse qu'en marchant (0,10-0,13 m/s, au-dessus des 0,06 m/s
+    que l'OS calcule pour ce serrage) ; il tourne avec les mains au levage et au
+    RAMENER.
+  - Les couples de W8 sont surtout un effet des ancres de PhysX : estimés 7 à
+    20 fois la physique d'une main caoutchouc qui touche par une bosse (pour un
+    enfoncement de 0,25 à 1 mm, non mesuré ; pas au roulis de +3°).
+  - La scène T1 combine les frottements en moyenne (1,1/0,9), plus favorable
+    que la règle μ 0,8 : à décider.
+  - Propositions, non appliquées : le port à la vitesse calculée, un appui de
+    plus pour les paumes caoutchouc, l'orientation des mains tenue au levage.
+
 ### Mains posées à plat, W8 « orientation », prise Dex3-1 D (essais W8 et W7 du 9/12)
 
 - W8 (9/12, 19 h 19) : les rayons de torsion ne changent rien ; un contact étalé retient

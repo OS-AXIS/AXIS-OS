@@ -13,6 +13,7 @@ serrage que l'OS commande au port. Si A et A' passent, la plus grande marge.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
@@ -58,6 +59,15 @@ LEVAGE_M = 0.05
 TENUE_S = 2.0
 BALANCEMENT_DEG_S = 0.5
 POSE_MAX_DEG = 3.0
+# Le bord avant de la paume Dex3-1, le seul relief de sa face (maillage) : de
+# 4,1 à 4,94 cm le long de la paume ; la face avant du carton à 4,6 cm (A, D),
+# une bande verticale de ~3 cm porte (docs/validation_dex3.md §10.2).
+BANDE_PAUME_FIN_M = 0.0494
+# Le niveau qui suit la séquence de l'OS (débat du 15/12) : il serre d'abord à
+# force_serrage_n, lève à ce serrage (le carton tourne pendant le levage et
+# s'arrête avec lui), puis serre au port, levé ; le banc, lui, levait au
+# serrage final (niveaux_sequence_os).
+NIVEAU_PORT_OS = "port, levé au serrage de prise"
 # Outil de couple, contrôlé avant toute mesure : le carton posé sur son plateau,
 # un couple croissant autour du même axe doit le faire basculer sur son arête à
 # m g p / 2 (0,49 N·m), à OUTIL_TOLERANCE près ; sinon, aucune mesure n'est dite.
@@ -69,6 +79,10 @@ OUTIL_BASCULE_DEG = 2.0
 FROTTEMENT_MAINS = 0.8
 
 COLONNES = ["t_s", "prise", "niveau", "phase", "couple_nm", "rotation_rel_deg", "rotation_carton_deg",
+            # lacet commandé positif : main refermée ; ouverture positive :
+            # main ouverte (les bouts s'écartent du flanc).
+            "mains_tournees_deg", "lacet_commande_deg", "ouverture_main_g_deg",
+            "ouverture_main_d_deg",
             "force_vraie_g_n", "force_vraie_d_n", "force_lue_g_n", "force_lue_d_n",
             "paume_g_n", "doigts_g_n", "pouce_g_n", "paume_d_n", "doigts_d_n", "pouce_d_n",
             "enfoncement_g_m", "enfoncement_d_m", "reserve_plafonds_nm", "carton_z_m",
@@ -78,12 +92,20 @@ COLONNES = ["t_s", "prise", "niveau", "phase", "couple_nm", "rotation_rel_deg", 
             # gardent que la composante normale aux flancs : un pouce qui
             # touche la face avant ou le dessus y valait 0) ; les points de
             # contact de chaque paume et leur étendue (un seul point
-            # d'ancrage du frottement en deçà de 2,5 cm) ; le couple des
-            # doigts, vrai (physique) et estimé (celui que lirait l'OS).
+            # d'ancrage du frottement en deçà de 2,5 cm : lu dans la doc de
+            # PhysX, démenti par son code, qui fait la seconde ancre dès 0,1 mm)
+            # ; le couple des doigts, vrai (physique) et estimé (celui que
+            # lirait l'OS).
             "paume_g_tot_n", "doigts_g_tot_n", "pouce_g_tot_n",
             "paume_d_tot_n", "doigts_d_tot_n", "pouce_d_tot_n",
             "points_paume_g", "points_paume_d", "etendue_paume_g_m", "etendue_paume_d_m",
-            "couple_doigts_max_nm", "couple_doigts_estime_max_nm"]
+            "couple_doigts_max_nm", "couple_doigts_estime_max_nm",
+            # Relecture du 15/12 : PhysX ne met que la part normale dans
+            # l'impulsion d'un point ; les colonnes *_tot_n valent donc la
+            # normale. Le frottement de chaque partie, lui, est aux ancres du
+            # rapport complet (vide : inconnu) : qui porte le poids, levé.
+            "frottement_paume_g_n", "frottement_doigts_g_n", "frottement_pouce_g_n",
+            "frottement_paume_d_n", "frottement_doigts_d_n", "frottement_pouce_d_n"]
 
 
 def niveaux_serrage(r: ReglagesPrise, masse_kg: float = MASSE_KG) -> List[Tuple[str, str, float]]:
@@ -105,7 +127,8 @@ def niveaux_serrage(r: ReglagesPrise, masse_kg: float = MASSE_KG) -> List[Tuple[
 
 def cibles_contact(prise: PriseDex3, centre: np.ndarray, axes: np.ndarray,
                    dims: Tuple[float, float, float] = (PROFONDEUR, LARGEUR, HAUTEUR),
-                   ecart_m: float = 0.0) -> Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]]:
+                   ecart_m: float = 0.0, lacet_rad: float = 0.0
+                   ) -> Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]]:
     """Où va chaque main (repère du bassin) : {cote : (point de contact,
     normale de la paume vers le carton, direction des doigts)}. `centre` : le
     centre du carton ; `axes` : ses axes en colonnes (x sa profondeur, loin du
@@ -117,7 +140,11 @@ def cibles_contact(prise: PriseDex3, centre: np.ndarray, axes: np.ndarray,
     (le pouce derrière elle). A' : la paume centrée sur le carton en
     profondeur, son axe prise.degagement_m au-dessus du dessus (le pouce
     au-dessus). C : le centre du trépied au milieu du carton en profondeur,
-    HAUT_C_M au-dessus de son centre de gravité."""
+    HAUT_C_M au-dessus de son centre de gravité. `lacet_rad` (prises à face
+    avant : A, D) : chaque main refermée d'autant en lacet, autour de la
+    verticale qui passe par la bande de sa paume (le bord avant, le seul
+    relief qui porte : docs/validation_dex3.md §10.2), les bouts des doigts
+    vers le flanc."""
     p, l, h = dims
     ex, ey, ez = (np.asarray(axes, dtype=float)[:, k] for k in range(3))
     cx, cz = prise.contact_m
@@ -131,7 +158,17 @@ def cibles_contact(prise: PriseDex3, centre: np.ndarray, axes: np.ndarray,
     for cote, signe in (("left", 1.0), ("right", -1.0)):
         cote_y = signe * (l / 2.0 + DEMI_PAUME_M + prise.saillie_m + ecart_m)
         point = np.asarray(centre, dtype=float) + avance * ex + cote_y * ey + haut * ez
-        sortie[cote] = (point, -signe * ey, ex)
+        n, avant = -signe * ey, ex
+        if lacet_rad:
+            if prise.face_avant_m is None:
+                raise ValueError(f"lacet : la prise {prise.nom} n'a pas de bande de paume au bord avant")
+            k = np.cross(avant, n)
+            k = k / np.linalg.norm(k)       # tourne les doigts vers la normale : vers le flanc
+            kx = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
+            r = np.eye(3) + math.sin(lacet_rad) * kx + (1.0 - math.cos(lacet_rad)) * kx @ kx
+            pivot = point - (cx - (prise.face_avant_m + BANDE_PAUME_FIN_M) / 2.0) * avant
+            point, n, avant = pivot + r @ (point - pivot), r @ n, r @ avant
+        sortie[cote] = (point, n, avant)
     return sortie
 
 
@@ -207,11 +244,22 @@ class EssaiCouple:
     `au_repere` : la rotation quand le couple passe `couple_repere` (le
     critère, 2 poussées de pas) ; `residus` : ce qu'il en reste une fois le
     couple revenu à 0 (une prise souple tourne puis revient ; une prise qui
-    glisse garde sa rotation). Le glissement reste jugé à `seuil_deg`."""
+    glisse garde sa rotation). Le glissement reste jugé à `seuil_deg`.
+    `seuils` : le seuil quasi statique de chaque sens, le plus petit de deux
+    estimations : `debuts`, le couple où la rotation commence, couple montant
+    (plus de `arret_deg_s`) ; `arrets`, celui où elle s'arrête, couple
+    redescendant (moins de `arret_deg_s`). Débat du 15/12 : la rampe gonfle
+    le chiffre au glissement (D au plancher tournait dès ~0,15 N·m pour 0,266
+    au 1°) ; relecture du 15/12 : l'arrêt seul lisait ~0,02 N·m au-dessus du
+    début, et un glissement qui oscille le trompait (0,274 pour 0,160) — d'où
+    le plus petit des deux, chacun jugé sur l'étendue de la rotation sur 0,2 s
+    (pas sur ses deux bouts). Sans rotation vue en montant, le couple au bout
+    de la rampe ; tournant encore couple revenu à 0, 0."""
 
     def __init__(self, rampe_nm_s: float = RAMPE_NM_S, couple_max: float = COUPLE_MAX_NM,
                  seuil_deg: float = GLISSEMENT_DEG, retour_s: float = RETOUR_S,
-                 repos_s: float = REPOS_S, couple_repere: float = CRITERE * POUSSEE_PAS_NM):
+                 repos_s: float = REPOS_S, couple_repere: float = CRITERE * POUSSEE_PAS_NM,
+                 arret_deg_s: float = 0.05):
         self.rampe, self.couple_max = rampe_nm_s, couple_max
         self.seuil = math.radians(seuil_deg)
         self.retour_s, self.repos_s = retour_s, repos_s
@@ -223,6 +271,11 @@ class EssaiCouple:
         self.rotations: Dict[int, float] = {}
         self.au_repere: Dict[int, float] = {}
         self.residus: Dict[int, float] = {}
+        self.arret = math.radians(arret_deg_s)
+        self.debuts: Dict[int, float] = {}
+        self.arrets: Dict[int, float] = {}
+        self.seuils: Dict[int, float] = {}
+        self._recents: List[Tuple[float, float]] = []
 
     @property
     def fini(self) -> bool:
@@ -231,6 +284,7 @@ class EssaiCouple:
     def pas(self, t: float, rotation_rel: float) -> float:
         dt = 0.0 if self._t is None else max(0.0, t - self._t)
         self._t = t
+        self._recents = [(tt, r) for tt, r in self._recents if t - tt <= 0.2] + [(t, rotation_rel)]
         if self._t_phase is None:
             self._t_phase = t
         if self.phase == "repos":
@@ -238,6 +292,9 @@ class EssaiCouple:
                 self.phase, self._t_phase, self._ref = "monte", t, rotation_rel
             return 0.0
         if self.phase == "monte":
+            vitesse = self._vitesse()
+            if vitesse is not None and vitesse > self.arret and self.sens not in self.debuts:
+                self.debuts[self.sens] = self.couple
             if self.couple >= self.couple_repere and self.sens not in self.au_repere:
                 self.au_repere[self.sens] = rotation_rel - self._ref
             if abs(rotation_rel - self._ref) > self.seuil:
@@ -251,8 +308,14 @@ class EssaiCouple:
             return self.sens * self.couple
         if self.phase == "retour":
             part = min(1.0, (t - self._t_phase) / max(1e-9, self.retour_s))
+            vitesse = self._vitesse()
+            if vitesse is not None and vitesse < self.arret and self.sens not in self.arrets:
+                self.arrets[self.sens] = self.couple
             self.couple = self._depart_retour * (1.0 - part)
             if part >= 1.0:
+                self.arrets.setdefault(self.sens, 0.0)
+                self.debuts.setdefault(self.sens, self._depart_retour)
+                self.seuils[self.sens] = min(self.debuts[self.sens], self.arrets[self.sens])
                 self.residus[self.sens] = rotation_rel - self._ref
                 if self.sens == 1:
                     self.sens, self.phase, self._t_phase = -1, "repos", t
@@ -260,6 +323,15 @@ class EssaiCouple:
                     self.phase = "fini"
             return self.sens * self.couple if self.phase == "retour" else 0.0
         return 0.0
+
+    def _vitesse(self) -> Optional[float]:
+        """L'étendue de la rotation sur les 0,2 dernières secondes, par
+        seconde (rad/s) ; None tant qu'elles ne couvrent pas 0,15 s."""
+        duree = self._recents[-1][0] - self._recents[0][0]
+        if duree < 0.15:
+            return None
+        rots = [r for _, r in self._recents]
+        return (max(rots) - min(rots)) / duree
 
     def _vers_retour(self, t: float, rotation_rel: float) -> None:
         self.rotations[self.sens] = rotation_rel - self._ref
@@ -283,17 +355,87 @@ def jugement_levage(leve_m: float, tourne_rad: float, vitesse_rad_s: float
     """La prise tient-elle le carton levé, avant l'essai de couple ? (vrai,
     texte) : levé de 0,6 × LEVAGE_M au moins, immobile dans les mains
     (BALANCEMENT_DEG_S au plus la dernière seconde), arrêté à POSE_MAX_DEG au
-    plus. Sinon (faux, la raison) : 0 retenu."""
+    plus. Sinon (faux, la raison) : compté 0 (W7 mesure quand même, essai
+    du 13/12)."""
     vit, tour = math.degrees(vitesse_rad_s), math.degrees(tourne_rad)
     if leve_m < 0.6 * LEVAGE_M:
-        return False, "le carton n'a pas suivi le levage, la prise ne le tient pas ; 0 retenu"
+        return False, "le carton n'a pas suivi le levage, la prise ne le tient pas ; compté 0"
     if abs(vit) > BALANCEMENT_DEG_S:
         return False, (f"il tourne encore sous son seul poids ({vit:+.2f}°/s après {TENUE_S:g} s), "
-                       "la prise ne retient même pas son couple ; 0 retenu")
+                       "la prise ne retient même pas son couple ; compté 0")
     if abs(tour) > POSE_MAX_DEG:
         return False, (f"arrêté à {tour:+.2f}° dans les mains, au-delà de {POSE_MAX_DEG:g}° (l'OS "
-                       "arrêterait le port pour le redresser) ; 0 retenu")
+                       "arrêterait le port pour le redresser) ; compté 0")
     return True, f"arrêté à {tour:+.2f}° dans les mains ({vit:+.2f}°/s)"
+
+
+def tourner_cibles(cibles: Mapping[str, Tuple[np.ndarray, np.ndarray, np.ndarray]],
+                   axe: np.ndarray, angle_rad: float
+                   ) -> Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """Les cibles des mains (cibles_contact : point, normale, direction des
+    doigts) tournées ensemble de `angle_rad` autour de la ligne des mains : la
+    droite de direction `axe` passant par le milieu des deux points (le
+    redressement de l'OS au port)."""
+    k = np.asarray(axe, dtype=float)
+    k = k / np.linalg.norm(k)
+    kx = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
+    r = np.eye(3) + math.sin(angle_rad) * kx + (1.0 - math.cos(angle_rad)) * kx @ kx
+    milieu = sum(np.asarray(v[0], dtype=float) for v in cibles.values()) / len(cibles)
+    return {c: (milieu + r @ (np.asarray(p, dtype=float) - milieu), r @ np.asarray(n, dtype=float),
+                r @ np.asarray(a, dtype=float)) for c, (p, n, a) in cibles.items()}
+
+
+@dataclass(frozen=True)
+class Variante:
+    """Une variante de prise mesurée au banc W7 seulement (dex3.PRISES ne
+    change pas) : la prise de base (`base`, un nom de dex3.PRISES), chaque
+    main refermée de `lacet_rad` en lacet dès le serrage (cibles_contact), les
+    doigts portés à `doigts_serres` (index 0, 1, majeur 0, 1 de la main
+    gauche ; la droite en miroir) dès le serrage, après la référence des
+    couples (None : ceux de la prise), les `niveaux` de serrage
+    (niveaux_serrage, niveaux_sequence_os) où la mesurer, et le carton posé
+    `decalage_m` plus loin du robot (une répétition à l'identique ne dirait
+    rien : PhysX sur CPU est déterministe)."""
+    base: str
+    lacet_rad: float = 0.0
+    doigts_serres: Optional[Tuple[float, float, float, float]] = None
+    niveaux: Tuple[str, ...] = ("port", "12 N vrais")
+    texte: str = ""
+    decalage_m: float = 0.0
+
+
+# Débat du 15/12 (docs/validation_dex3.md §10.4) : trois avocats, un
+# contradicteur. D+ en tête (doigts préchargés : à (-0,36 ; -0,41), ~6,6 N par
+# main aux bouts au port, 0,52 N·m prévus), répétée ; la main refermée de 4° en
+# lacet en repli ; D elle-même suivant la séquence de l'OS, et D+ aussi.
+DOIGTS_D_PLUS = (-0.36, -0.41, -0.36, -0.41)
+VARIANTES: Dict[str, Variante] = {
+    "D (séquence OS)": Variante("D", niveaux=(NIVEAU_PORT_OS,),
+                                texte="D telle quelle, levée au serrage de prise puis serrée au port"),
+    "D+": Variante("D", doigts_serres=DOIGTS_D_PLUS, niveaux=("port", NIVEAU_PORT_OS),
+                   texte="index et majeur préchargés à (-0,36 ; -0,41) dès le serrage"),
+    "D+ (bis)": Variante("D", doigts_serres=DOIGTS_D_PLUS, niveaux=("port",), decalage_m=0.003,
+                         texte="D+ répétée, le carton posé 3 mm plus loin (critère E : à ±0,05 N·m "
+                               "de D+)"),
+    "D lacet 4°": Variante("D", lacet_rad=math.radians(4.0), niveaux=("port",),
+                           texte="les mains refermées de 4° en lacet autour de la bande de paume"),
+}
+
+
+def angle_redressement(leve_m: float, tourne_rad: float, vitesse_rad_s: float,
+                       r: ReglagesPrise) -> Optional[float]:
+    """Ce dont l'OS tournerait les mains (rad) pour redresser ce carton au port
+    (service._redresser_port, un premier redressement) : levé, arrêté
+    (BALANCEMENT_DEG_S), tourné dans les mains de plus de POSE_MAX_DEG mais
+    sous l'alerte (min(rotation_max_deg, rotation_vue_max_deg) : au-delà,
+    jamais de redressement) et à redressement_max_deg + redressee_deg au plus ;
+    l'opposé de sa rotation, redressement_max_deg au plus. None sinon."""
+    tour = abs(math.degrees(tourne_rad))
+    if (leve_m < 0.6 * LEVAGE_M or abs(math.degrees(vitesse_rad_s)) > BALANCEMENT_DEG_S
+            or tour <= POSE_MAX_DEG or tour >= min(r.rotation_max_deg, r.rotation_vue_max_deg)
+            or tour - r.redressee_deg > r.redressement_max_deg):
+        return None
+    return -math.copysign(math.radians(min(tour, r.redressement_max_deg)), tourne_rad)
 
 
 def retenu(glissements: Mapping[int, Optional[float]],
@@ -304,6 +446,43 @@ def retenu(glissements: Mapping[int, Optional[float]],
     if 1 not in glissements or -1 not in glissements:
         return None
     return min(couple_max if v is None else v for v in (glissements[1], glissements[-1]))
+
+
+def retenu_statique(seuils: Mapping[int, float]) -> Optional[float]:
+    """Le seuil quasi statique retenu (EssaiCouple.seuils) : le plus petit des
+    deux sens (comme retenu) ; None sans les deux."""
+    if 1 not in seuils or -1 not in seuils:
+        return None
+    return min(seuils[1], seuils[-1])
+
+
+def niveaux_sequence_os(r: ReglagesPrise) -> List[Tuple[str, str, float, float]]:
+    """(nom, grandeur, newtons par main au port, newtons au levage) : levé à
+    force_serrage_n lus, puis serré à serrage_bascule_max_n lus."""
+    return [(NIVEAU_PORT_OS, "lu", r.serrage_bascule_max_n, r.force_serrage_n)]
+
+
+def bilan_variantes(detail, seuil_nm: float = CRITERE * POUSSEE_PAS_NM,
+                    doigts_max_nm: float = 0.45) -> List[str]:
+    """Le bilan des variantes du banc (docs/validation_dex3.md §10.4), à part
+    du choix de la prise de l'essai de 4 m (choisir : dex3.PRISES seulement,
+    l'OS ne sait pas encore faire une variante) : pour chaque (variante,
+    niveau, résultat) de `detail`, le compté (critère A), le seuil quasi
+    statique (critère B) et le couple des doigts au plus (critère D)."""
+    lignes = []
+    for nom, niveau, res in detail:
+        r, s_, d = res.get("retenu"), res.get("seuil"), res.get("doigts_max")
+        lignes.append(
+            f"variante {nom}, {niveau} : "
+            + ("pas mesurée" if r is None else
+               f"compté {r:.3f} N·m (A : {'passe' if r >= seuil_nm - 1e-9 else 'ne passe pas'})")
+            + ("" if s_ is None else
+               f", seuil quasi statique {s_:.3f} N·m (B : "
+               f"{'passe' if s_ >= seuil_nm - 1e-9 else 'ne passe pas'})")
+            + ("" if d is None else
+               f", couple des doigts {d:.2f} N·m au plus (D : "
+               f"{'passe' if d <= doigts_max_nm + 1e-9 else 'ne passe pas'})"))
+    return lignes
 
 
 def controle_outil(couple_bascule: Optional[float], masse_kg: float = MASSE_KG,
