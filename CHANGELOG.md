@@ -41,6 +41,8 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
   - les 38 autres, qui n'éprouvent pas le plancher, l'ôtent pour leur seul
     processus (`test/plancher_port.py`), la vitesse calculée restant leur
     plafond.
+  - `examples/fetch` : son test nominal prend un carton de 0,5 kg ; 1 kg y
+    est refusé (TOO_HEAVY).
 - `ReglagesPrise.mains_a_plat` reste désactivé par défaut.
 
 ### Essais GPU du 13/12 : W7 mesure toujours, le contact du T1 relevé, le redressement vérifie sa course

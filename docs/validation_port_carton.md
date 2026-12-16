@@ -4046,3 +4046,8 @@ est refusé. Ils ont été adaptés avec l'accord de l'utilisateur :
   plafond de port, et ils repassent tous.
 - Le plancher lui-même est vérifié par `test_port_tenable` et
   `test_port_vitesse`.
+- L'exemple du SDK `examples/fetch` (lancé par `test_exemples_sdk`) prend
+  maintenant un carton de 0,5 kg dans son test nominal : 0,13 m/s calculés.
+  À 1 kg, il était refusé (0,048 à 0,049 m/s). Ce robot tourne en temps
+  réel, et la vitesse calculée varie d'un tirage à l'autre : une suite locale
+  l'avait laissé passer, la CI l'a vu.
