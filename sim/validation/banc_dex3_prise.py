@@ -525,9 +525,10 @@ def choisir(mesures: Mapping[str, Mapping[str, Optional[float]]], niveau: str = 
                       f"chiffré avant la prise B")
         return None, lignes
     v, choix = max(passent)
-    lignes.append(f"prise retenue pour l'essai de 4 m : {choix} ({v:.3f} N·m, la plus grande "
-                  f"marge)" if len(passent) > 1 else
-                  f"prise retenue pour l'essai de 4 m : {choix} ({v:.3f} N·m)")
+    # Pas encore « retenue » : le critère B, bloquant, suit (critere_b).
+    lignes.append(f"critère A (compté) : {choix} le passe ({v:.3f} N·m"
+                  + (", la plus grande marge" if len(passent) > 1 else "")
+                  + ") ; retenue pour l'essai de 4 m seulement si elle passe aussi B")
     return choix, lignes
 
 

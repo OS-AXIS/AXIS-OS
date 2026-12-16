@@ -1068,7 +1068,8 @@ def main():
     print(f"\n  BANC STATIQUE DEX3 : {'MESURÉ' if FAIL == 0 else 'NON MESURÉ'}")
     for r_ in raisons_non_mesure:
         print(f"    - {r_}")
-    print(f"  PRISE POUR L'ESSAI DE 4 M : {choix if choix else 'AUCUNE (rapport avant B)'}")
+    print(f"  PRISE POUR L'ESSAI DE 4 M : "
+          f"{choix if choix else 'AUCUNE (aucune prise ne passe A et B : critère B bloquant)'}")
     print(f"  relevé : {SORTIE / 'dex3_prise.csv'}")
     print(f"\n{'=' * 66}")
     print(f"  Résultats : {'Tous les tests passés' if FAIL == 0 else str(FAIL) + ' échec(s)'}")
