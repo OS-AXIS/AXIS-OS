@@ -22,6 +22,9 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plancher_port  # noqa: E402
+plancher_port.retirer()  # le plancher du port n'est pas l'objet de ce test (test_port_tenable)
 
 from axis_os.services.manipulation.cinematique import COUDE, MAIN, POIGNET, ModeleBras  # noqa: E402
 from axis_os.services.manipulation.prise import (  # noqa: E402

@@ -29,6 +29,9 @@ from pathlib import Path
 
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plancher_port  # noqa: E402
+plancher_port.retirer()  # le plancher du port n'est pas l'objet de ce test (test_port_tenable)
 sys.path.insert(0, str(RACINE / "sim" / "validation"))
 
 from axis_os.hal.core.types import ActuatorCommand, ControlMode  # noqa: E402

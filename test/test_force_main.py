@@ -26,6 +26,9 @@ import numpy as np
 
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plancher_port  # noqa: E402
+plancher_port.retirer()  # le plancher du port n'est pas l'objet de ce test (test_port_tenable)
 
 from axis_os.hal.drivers.isaac_sim.bruit_couples import BruitCouples  # noqa: E402
 from axis_os.services.manipulation.cinematique import URDF_G1_29DOF, ModeleBras  # noqa: E402
