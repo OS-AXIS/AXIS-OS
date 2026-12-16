@@ -574,8 +574,14 @@ class ReglagesPrise:
     # excite (plus haut) ; à 0,15 m/s, le carton de cet essai glisse de
     # 0,19°/s entre les paumes au lieu de 1,2 à 0,30 m/s, celui du 5 décembre,
     # 16 h 16, de 0,02 (robot simulé recalé, docs/validation_port_carton.md
-    # §25.3).
+    # §25.3). Décision du 16 décembre 2026 (§32) : au plus la vitesse que le
+    # serrage obtenu tient (vitesse_qui_tient, au serrage d'après le poids ;
+    # essai GPU du 13/12 : 0,06 m/s calculés, le carton glissait à 0,10-0,13
+    # m/s et jamais à 0,03 ou moins) ; sous vitesse_port_min_m_s, pas de
+    # port : « port non tenable à vitesse utile », la vitesse calculée dite,
+    # le carton reposé à sa place (repose sûre), TOO_HEAVY pour une app.
     vitesse_port_max_m_s: float = 0.15
+    vitesse_port_min_m_s: float = 0.05
     # Au port, les mains gardent leur serrage : la consigne desserrée par un
     # plafond est rendue dès que les bras le permettent ; si les mains
     # mesurées s'écartent de plus de ecart_face_port_m de leur place au
