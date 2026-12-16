@@ -45,8 +45,7 @@
 #                                        puis avec rayon de torsion
 #                                        (docs/validation_dex3.md, §8) ;
 #                                        torsion_w8_AAAAMMJJ_HHMM.log et .csv,
-#                                        torsion_w8.json (lu par W7 : à lancer
-#                                        AVANT --mains dex3 --prise)
+#                                        torsion_w8.json (le verdict)
 #   --contact                            W8, jeu « orientation » : la main
 #                                        caoutchouc posée à plat, comme au T1
 #                                        (inclinée de 12°), redressée, puis
@@ -153,7 +152,7 @@ if sudo docker exec "$CONTENEUR" test -f "$V/$FINI"; then
     && echo "Vidéo : $HOME/videos/$MP4"
   if [ -n "$TORSION" ] && [ -z "$JEU" ]; then
     sudo docker cp "$CONTENEUR:$V/torsion_w8.json" "$HOME/videos/${NOM}_$H.json" 2>/dev/null \
-      && echo "Résultat (lu par W7) : $HOME/videos/${NOM}_$H.json"
+      && echo "Résultat : $HOME/videos/${NOM}_$H.json"
   fi
   echo "--- bilan ---"
   sed -n '/RÉSULTATS /,/Résultats :/p' "$HOME/videos/${NOM}_$H.log" 2>/dev/null

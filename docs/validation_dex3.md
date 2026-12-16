@@ -602,6 +602,10 @@ de 10 N par forme, μ 0,8, deux contacts par carton :
 
 ### 9.2 Les rayons de torsion de #62 : gardés, sans effet ; pourquoi
 
+**16 décembre 2026 : retirés** de W7, T1 et du banc de posture, avec ton accord
+(test/test_banc_torsion.py vérifie maintenant qu'aucun de ces bancs ne les pose) ;
+W8 seul les pose encore, pour les mesurer. Ce qui suit est l'état d'avant.
+
 Ils sont posés par W7, T1 et le banc de posture (`banc_torsion.regler_torsion`).
 W8 a montré qu'ils ne changent rien : aucun résultat n'en dépend, ni dans un sens
 ni dans l'autre. Les retirer changerait des vérifications de tests existants

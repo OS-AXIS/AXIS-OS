@@ -25,10 +25,9 @@ Quatre prises, mesurées de la même façon (dex3.PRISES) :
   D   A, plus les bouts de l'index et du majeur appuyés sur le flanc devant
       la paume (~3,5 N chacun) : un contact étalé sur ~11 cm (§9.5 ; W8 : un
       contact étalé retient, un point non).
-Essai du 9 décembre 2026 (§8) : les formes de collision des mains reçoivent
-le rayon de torsion de banc_torsion, ramené au facteur que W8 a mesuré — sans
-effet mesurable (W8 du 9/12, 19 h 19, §9 : le même couple retenu avec et sans
-rayon ; un point ne retient rien, rayon ou pas) ; le relevé dit la force de chaque partie dans
+Aucun rayon de torsion sur les mains (retirés le 16 décembre 2026 : W8 du
+9/12, 19 h 19, §9, le même couple retenu avec et sans rayon ; un point ne
+retient rien, rayon ou pas) ; le relevé dit la force de chaque partie dans
 toutes les directions, les points de contact des paumes, et le couple des
 doigts vrai (comparé aux limites de l'URDF) et estimé.
 Trois serrages (banc_dex3_prise.niveaux_serrage) : le plancher que l'OS vise
@@ -372,17 +371,6 @@ def main():
             lies += 1
     print(f"  mains Dex3-1 : frottement {frottement:g} (au plus petit avec le carton), "
           f"{lies} prim(s) lié(s)", flush=True)
-    # Torsion des contacts (docs/validation_dex3.md §8) : les rayons des mains
-    # Dex3-1 (banc_torsion.RAYONS_DEX3) sur leurs formes de collision ; divisés
-    # par le facteur de PhysX que W8 a mesuré s'il retient plus que μ N r ; sur
-    # le carton aussi si W8 a trouvé que PhysX prend le plus petit des deux
-    # rayons. W8 (9/12, §9) : sans effet mesurable dans Isaac Sim 6.1 ; gardés.
-    facteur_w8, regle_w8, texte_w8 = T.lire_resultat(SORTIE / T.FICHIER_W8)
-    rayons = T.rayons_physx(T.RAYONS_DEX3, facteur_w8)
-    _, texte_t = T.regler_torsion(
-        stage, "/World/g1", rayons,
-        carton=("/World/carton", rayons["hand_palm_link"]) if regle_w8 == "min" else None)
-    print(f"  {texte_t} ; {texte_w8}", flush=True)
     capteurs = CapteursDex3(cfg.physics_dt)
     capteurs.preparer(stage, "/World/g1", "/World/carton")
     outil = OutilCouple("/World/carton")

@@ -340,7 +340,7 @@ def main():
         check("L'hypothèse jugée (sphère sans rayon, 3 mm, 10 mm)", confirmee is not None)
         print(f"\n  BANC DE TORSION : {'MESURÉ' if FAIL == 0 else 'NON MESURÉ'}")
         print(f"  HYPOTHÈSE : {'NON JUGÉE' if confirmee is None else ('CONFIRMÉE' if confirmee else 'INFIRMÉE')}")
-        print(f"  relevé : {SORTIE / FICHIER_CSV} ; résultat pour W7 : {SORTIE / T.FICHIER_W8}")
+        print(f"  relevé : {SORTIE / FICHIER_CSV} ; résultat : {SORTIE / T.FICHIER_W8}")
     print(f"\n{'=' * 66}")
     print(f"  Résultats : {'Tous les tests passés' if FAIL == 0 else str(FAIL) + ' échec(s)'}")
     print("=" * 66)
