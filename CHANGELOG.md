@@ -35,8 +35,12 @@ du SDK (manifest, HAL, interfaces store) — pas chaque commit interne.
   - API du SDK : `pick()` rend `TOO_HEAVY` pour cette nouvelle cause ;
   - nouveau test : `test/test_port_tenable.py`.
 - Conséquence : dans le robot simulé, le carton T1 de 1 kg tenu par les mains
-  caoutchouc est refusé (0,039 m/s calculés). 39 tests existants qui le
-  prenaient attendent encore d'être adaptés.
+  caoutchouc est refusé (0,039 m/s calculés). Les 39 tests existants qui le
+  prenaient ont été adaptés avec accord :
+  - `test_port_vitesse` attend le refus sur le rejeu de 13 h 25 ;
+  - les 38 autres, qui n'éprouvent pas le plancher, l'ôtent pour leur seul
+    processus (`test/plancher_port.py`), la vitesse calculée restant leur
+    plafond.
 - `ReglagesPrise.mains_a_plat` reste désactivé par défaut.
 
 ### Essais GPU du 13/12 : W7 mesure toujours, le contact du T1 relevé, le redressement vérifie sa course

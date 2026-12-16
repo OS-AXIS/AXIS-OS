@@ -4034,9 +4034,15 @@ Sur la ligne vue, au même serrage, le 13 h 25 tiendrait 0,27 m/s. Les modèles
 de basculement sont calés sur l'ancien frottement (§32.1) : le prochain T1 les
 recalera.
 
-**Tests existants : 39 sur 211 changent de sens.** Ils prennent le carton de
-la scène T1 et attendaient qu'il soit tenu, puis porté. Avec la règle, il est
-refusé. Seul `test_port_vitesse` vérifiait la vitesse de port elle-même ; les
-38 autres vérifient la chaîne de prise (calibration, géométrie, pesée,
-retour, planificateur, SDK, rejeux). Sans le plancher, la vitesse calculée
-restant le plafond, les 38 repassent tous.
+**Tests existants : 39 sur 211 changeaient de sens.** Ils prennent le carton
+de la scène T1 et attendaient qu'il soit tenu, puis porté ; avec la règle, il
+est refusé. Ils ont été adaptés avec l'accord de l'utilisateur :
+- `test_port_vitesse` vérifiait la vitesse de port elle-même. Son rejeu de
+  13 h 25 attend maintenant le refus : 0,049 m/s calculés, carton reposé à sa
+  place, la base jamais en mouvement carton tenu, TOO_HEAVY.
+- Les 38 autres vérifient la chaîne de prise (calibration, géométrie, pesée,
+  retour, planificateur, SDK, rejeux), pas le plancher. Ils l'ôtent pour leur
+  seul processus (`test/plancher_port.py`). La vitesse calculée reste leur
+  plafond de port, et ils repassent tous.
+- Le plancher lui-même est vérifié par `test_port_tenable` et
+  `test_port_vitesse`.
