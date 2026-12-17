@@ -764,6 +764,10 @@ class MesuresBras:
                   l'angle lu à la prise, l'objet encore posé
                   (ReglagesPrise.montee_reference_vue_m) : il juge la rotation
                   depuis la prise. None : pas de caméra pour cela.
+                  L'image se lit avec la pose qui l'a vue (angles, centrale
+                  inertielle à son instant), jamais l'image d'avant avec la
+                  pose du moment : essai GPU du 16 décembre 2026, 17 h 53,
+                  2 à 4° de trop quand le bassin tangue, 61 fausses alertes.
     rotation_verticale : () -> le même angle, du même dessus vu par la même
                   caméra, compté depuis la VERTICALE (la gravité : centrale
                   inertielle et articulations jusqu'à la caméra), ou None.

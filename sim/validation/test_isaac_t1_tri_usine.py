@@ -652,6 +652,15 @@ def main():
     # Du bassin au torse (articulations de la taille) : l'axe du torse, la
     # référence de la rotation vue (rotation_tete).
     chaine_torse = ChaineBras.depuis_urdf("left", fin="torso_link")
+    # L'image de profondeur et la pose qui l'a produite (essai GPU du 16 décembre
+    # 2026, 17 h 53) : la caméra n'est rendue qu'à certains pas (tous les
+    # 2 × accélération pas, ou pour la perception) ; l'image du dernier rendu,
+    # exprimée avec la pose du bassin et les angles du moment, lisait le carton
+    # tourné de 2 à 4° de trop quand le bassin tanguait (marche qui repart ou
+    # s'arrête) : 61 alertes de rotation au port, toutes fausses (vérité sous 6°
+    # depuis l'axe du torse), et une « confirmation » fausse à l'arrêt de
+    # sécurité. Chaque rendu garde la pose qui place la caméra (vue_rendu).
+    vue_rendu = {"p": None, "R": None, "q": None}
 
     def rotation_tete():
         """Rotation (degrés) du carton tenu autour de la ligne des mains, vue
@@ -678,12 +687,13 @@ def main():
         if manip.etat not in (Etat.LEVAGE, Etat.RAMENER, Etat.TENU) or manip.objet is None:
             return None
         try:
+            if vue_rendu["p"] is None:
+                return None
             modele_c = mesures_bras.modele.au_contact(manip.r.contact_main_m)
-            q_ = {j: read_state().joint_pos[j] for j in chaine_bras}
+            # Les angles et la pose du bassin au rendu de l'image, pas ceux du moment.
+            q_, p_, r_bassin = vue_rendu["q"], vue_rendu["p"], vue_rendu["R"]
             g_, d_ = modele_c.mains(q_)
             o_ = manip.objet
-            p_ = robot.get_world_pose()[0]
-            r_bassin = rotation_imu()
             cap_ = math.atan2(float(r_bassin[1, 0]), float(r_bassin[0, 0]))
             r_w = np.array([[math.cos(cap_), -math.sin(cap_), 0.0],
                             [math.sin(cap_), math.cos(cap_), 0.0], [0.0, 0.0, 1.0]])
@@ -1882,7 +1892,12 @@ def main():
             COLLECTE and collecteur.veut_rendu(t + cfg.control_dt))
         filmer = video_ok and k % pas_video == 0
         filmer_vue = video_ok and k % pas_vue == 0
-        if percevoir or filmer or filmer_vue:
+        # Le carton tenu, regardé par l'OS (rotation_tete) : la caméra rendue au
+        # même rythme que la vidéo, même sans elle (--sans-video : sinon pas une
+        # image du levage au dépôt).
+        suivre_vue = manip.etat in (Etat.LEVAGE, Etat.RAMENER, Etat.TENU) and k % pas_video == 0
+        rendre = percevoir or filmer or filmer_vue or suivre_vue
+        if rendre:
             if percevoir and enregistreur is not None:
                 # Avant de déplacer la caméra : l'image du dernier rendu et la
                 # pose qui l'a produite, celles que la perception vient de lire.
@@ -1903,6 +1918,9 @@ def main():
                                translation=Vector3(*(float(v) for v in p_w)),
                                rotation=Quaternion(w=float(q_[0]), x=float(q_[1]),
                                                    y=float(q_[2]), z=float(q_[3]))))
+            # La pose qui place la caméra pour ce rendu : celle de son image (vue_rendu).
+            vue_rendu.update(p=p_w.copy(), R=R.copy(),
+                             q={j: read_state().joint_pos[j] for j in chaine_bras})
             # Pose optique de la scène : pour DESSINER les vues (banc), et
             # comparée une fois à celle que l'OS tire du montage.
             tf = cam.optical_transform(parent=FRAME_WORLD, child="optique_scene")
@@ -1945,9 +1963,9 @@ def main():
         # complète la décimation. En faire un de trop décalerait le temps
         # simulé de 25 % et ferait tourner GR00T hors de sa fréquence.
         for i in range(cfg.decimation - 1):
-            world.step(render=((percevoir or filmer or filmer_vue) and i == 0))
+            world.step(render=(rendre and i == 0))
         sim_t[0] += cfg.control_dt
-        if percevoir or filmer or filmer_vue:
+        if rendre:
             t_rendu_ns[0] = int(sim_t[0] * 1e9)     # instant du rendu de ce pas
         t_physique[0] = sim_t[0]
         k += 1
